@@ -9,7 +9,7 @@ import (
 // The board: open rows, Cannot do rows (F9, red), a card number on two
 // people (F7, red on both, nothing changed in the sheet) and a row whose
 // Ref Counterfoil never issued (F3, listed and otherwise ignored).
-func TestReadinessBoardF7F9(t *testing.T) {
+func TestF3F7F9ReadinessBoard(t *testing.T) {
 	f := &fakeHRIS{recs: map[string]hris.Associate{}}
 	a, srv := newJoinerApp(t, withHRIS(f))
 	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")

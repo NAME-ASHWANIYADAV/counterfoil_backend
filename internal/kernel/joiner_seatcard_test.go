@@ -138,7 +138,7 @@ func TestSeatCardIssueRowReadBackObserved(t *testing.T) {
 
 // A1 on the Admin row: a DOJ change updates the same row's Date and sets
 // Request = Changed; the due date and the ladder move with it.
-func TestSeatCardDOJChangeUpdatesRowDate(t *testing.T) {
+func TestA1SeatCardDOJChangeUpdatesRowDate(t *testing.T) {
 	a, srv, id := seatCardJoiner(t, "77002")
 	before := sheetRowFor(t, srv, "77002")
 	if err := a.IngestEvent(dojChanged("77002", "2026-12-24", "2027-01-20")); err != nil {
@@ -174,7 +174,7 @@ func TestSeatCardDOJChangeUpdatesRowDate(t *testing.T) {
 
 // A2 on the Admin row: a withdrawal sets Request = Cancelled; the row is
 // never deleted; the Admin task closes.
-func TestSeatCardWithdrawalCancelsRow(t *testing.T) {
+func TestA2SeatCardWithdrawalCancelsRow(t *testing.T) {
 	a, srv, id := seatCardJoiner(t, "77003")
 	if err := a.IngestEvent(withdrawn("77003", "2026-12-24")); err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestSeatCardWithdrawalCancelsRow(t *testing.T) {
 
 // After the due date the escalation ladder runs; silence never completes
 // the step.
-func TestSeatCardLadderAfterDueNeverBySilence(t *testing.T) {
+func TestA5SeatCardLadderAfterDueNeverBySilence(t *testing.T) {
 	a, _, id := seatCardJoiner(t, "77004")
 	tk := adminTaskFor(a, id)
 	setToday(t, a, "2026-12-23")

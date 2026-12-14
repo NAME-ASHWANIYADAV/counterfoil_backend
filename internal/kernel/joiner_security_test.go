@@ -11,8 +11,10 @@ import (
 )
 
 // Two joiners with the same name never share an address: the next suffix
-// is taken (spec A8), and addresses already on file are skipped.
-func TestSameNameJoinersGetDistinctUPNs(t *testing.T) {
+// is taken (spec A8), and addresses already on file are skipped. Real
+// Entra (ObjectConflict on UPN) needs a tenant: proved here on the stand-in
+// directory, which refuses a taken address with 409.
+func TestA8SameNameJoinersGetDistinctUPNs(t *testing.T) {
 	a, _ := newJoinerApp(t)
 	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")
 	in1 := joiner("72001", "B3", "Technology", "Employee", "2027-01-20")

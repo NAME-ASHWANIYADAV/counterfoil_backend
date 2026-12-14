@@ -170,7 +170,7 @@ func TestJoinerPackageV2Runs(t *testing.T) {
 
 // A9: no kit rule matches (Band TBD): nothing is guessed, HR Ops must
 // choose a kit the rules know.
-func TestNoKitRuleHROpsChooses(t *testing.T) {
+func TestA9NoKitRuleHROpsChooses(t *testing.T) {
 	a, srv := newJoinerApp(t)
 	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")
 	c := openJoiner(t, a, joiner("70002", "TBD", "Technology", "Employee", "2026-12-16"))

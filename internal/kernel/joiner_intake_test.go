@@ -68,7 +68,7 @@ func setToday(t *testing.T, a *App, d string) {
 }
 
 // An intake event opens JOIN-<id> once (A3), from the HRIS record.
-func TestJoinerPendingOpensCase(t *testing.T) {
+func TestA3JoinerPendingOpensCaseOnce(t *testing.T) {
 	f := &fakeHRIS{recs: map[string]hris.Associate{}}
 	a, _ := newJoinerApp(t, withHRIS(f))
 	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")
@@ -111,7 +111,7 @@ func TestJoinerIntakeRetriesWhenHRISDown(t *testing.T) {
 // A10: a far DOJ creates no task on intake. The kit confirmation, ticket
 // and mail start at T-10 working days, the account at T-3, the readiness
 // check at T-1 and the enable on the DOJ.
-func TestFarDOJTasksFromTMinus10(t *testing.T) {
+func TestA10FarDOJTasksFromTMinus10(t *testing.T) {
 	f := &fakeHRIS{recs: map[string]hris.Associate{}}
 	a, srv := newJoinerApp(t, withHRIS(f))
 	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")
@@ -167,7 +167,7 @@ func TestFarDOJTasksFromTMinus10(t *testing.T) {
 
 // A7: the DOJ is already past at intake. The case is flagged late, and
 // everything runs at once, but only after HR Ops confirms.
-func TestLateJoinerAllAtOnceAfterConfirm(t *testing.T) {
+func TestA7LateJoinerAllAtOnceAfterConfirm(t *testing.T) {
 	f := &fakeHRIS{recs: map[string]hris.Associate{}}
 	a, srv := newJoinerApp(t, withHRIS(f))
 	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")
@@ -197,7 +197,7 @@ func TestLateJoinerAllAtOnceAfterConfirm(t *testing.T) {
 
 // A6: a DOJ on a holiday is flagged to HR Ops; the clocks still count
 // working days on the calendar.
-func TestDOJOnHolidayFlagged(t *testing.T) {
+func TestA6DOJOnHolidayFlagged(t *testing.T) {
 	f := &fakeHRIS{recs: map[string]hris.Associate{}}
 	a, _ := newJoinerApp(t, withHRIS(f))
 	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")

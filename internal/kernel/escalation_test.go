@@ -49,7 +49,7 @@ func toList(r core.Receipt) []string {
 
 // T+1 reminder, T+2 owner and head, T+3 HR Ops board, counted in working
 // days on the Gurugram calendar. The task is never closed by silence.
-func TestEscalationLadderOnWorkingDays(t *testing.T) {
+func TestA5EscalationLadderOnWorkingDays(t *testing.T) {
 	a := newFakeApp(t, fakeRegistry(t, adaptertest.New("fake", "itsm.ticket.create"), "itsm"), t.TempDir())
 	// Thu 24 Dec: T+1 skips Christmas and the weekend.
 	tk := escalatingTask(t, a, "2026-12-24", "hrops", "dev")

@@ -27,7 +27,7 @@ func confirmKit(t *testing.T, a *App, caseID string) {
 
 // A1 before the ticket exists: the timers are re-planned from the new DOJ
 // and nothing is sent.
-func TestDOJChangeBeforeTicketReplansTimers(t *testing.T) {
+func TestA1DOJChangeBeforeTicketReplansTimers(t *testing.T) {
 	f := &fakeHRIS{recs: map[string]hris.Associate{}}
 	a, srv := newJoinerApp(t, withHRIS(f))
 	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")
@@ -68,7 +68,7 @@ func TestDOJChangeBeforeTicketReplansTimers(t *testing.T) {
 
 // A1 after the ticket exists: the same ticket is updated (an update
 // intent, read back), no second ticket, and a restart sends nothing again.
-func TestDOJChangeUpdatesSameTicket(t *testing.T) {
+func TestA1DOJChangeUpdatesSameTicket(t *testing.T) {
 	f := &fakeHRIS{recs: map[string]hris.Associate{}}
 	a, srv := newJoinerApp(t, withHRIS(f))
 	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")
@@ -121,7 +121,7 @@ func TestDOJChangeUpdatesSameTicket(t *testing.T) {
 
 // A1 with the new DOJ within 3 working days: flagged urgent, and what is
 // already due runs at once.
-func TestDOJChangeUrgent(t *testing.T) {
+func TestA1DOJChangeUrgent(t *testing.T) {
 	f := &fakeHRIS{recs: map[string]hris.Associate{}}
 	a, srv := newJoinerApp(t, withHRIS(f))
 	t.Setenv("CFOIL_DEMO_DATE", "2027-01-06")

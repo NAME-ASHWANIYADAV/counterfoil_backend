@@ -15,6 +15,7 @@ import (
 	"counterfoil/internal/adapters"
 	"counterfoil/internal/adapters/fault"
 	"counterfoil/internal/core"
+	"counterfoil/internal/intake"
 )
 
 // Config wires one cfoil instance.
@@ -36,6 +37,11 @@ type Config struct {
 	// Registry, when set, is used instead of building one from
 	// IntegrationsDir. Tests use it to inject adapters.
 	Registry *adapters.Registry
+	// HRISURL is the HRIS API root (for the stand-in, its host followed
+	// by /darwinbox). Empty means no HRIS polling.
+	HRISURL       string
+	HRISKey       string
+	HRISPollEvery time.Duration // default 5 min
 }
 
 // App is the kernel: all state is rebuilt by replaying the receipt chain,
@@ -73,6 +79,11 @@ type App struct {
 	chatLog map[string][]ChatMsg // case id -> transcript (memory)
 
 	router *Router
+
+	hrisSeen   map[string]bool // event keys already receipted (rebuilt on replay)
+	hrisHeld   []intake.Event  // held by the circuit breaker (memory; guarded by mu)
+	ingestMu   sync.Mutex
+	hrisPoller *intake.Poller
 }
 
 type ChatMsg struct {
@@ -92,6 +103,9 @@ func New(cfg Config) (*App, error) {
 	}
 	if cfg.SettleWait == 0 {
 		cfg.SettleWait = 3 * time.Second
+	}
+	if cfg.HRISPollEvery == 0 {
+		cfg.HRISPollEvery = 5 * time.Minute
 	}
 	reg, faults := cfg.Registry, map[string]*fault.Injector{}
 	if reg == nil {
@@ -129,6 +143,7 @@ func New(cfg Config) (*App, error) {
 		indoubt: map[string]*core.InDoubtItem{}, tasks: map[string]*core.Task{},
 		obligations: map[string]*core.Obligation{}, canary: map[string]map[string]any{},
 		counters: map[string]int{}, chatLog: map[string][]ChatMsg{},
+		hrisSeen: map[string]bool{},
 	}
 	a.router = NewRouter(a)
 
@@ -423,6 +438,10 @@ func (a *App) apply(r core.Receipt) {
 			}
 			ob.ClosedAt = r.TS
 		}
+	case "hris.event":
+		a.hrisSeen[str(d, "key")] = true
+	case "hris.events.released":
+		a.applyReleased(d)
 	case "killswitch.set":
 		on, _ := d["on"].(bool)
 		a.kill = KillSwitch{On: on, Scope: str(d, "scope"), By: r.ActorID, At: r.TS}

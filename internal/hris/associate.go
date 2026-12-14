@@ -76,6 +76,11 @@ type Associate struct {
 	SeparationRevokeReason string `json:"separation_revoke_reason"`
 	SeparationCategory     string `json:"separation_category"`
 
+	// UpdatedAt is when the stand-in last changed this record. The store
+	// fills it on read; the workbook has no such column. A poller advances
+	// its cursor from these server values, never from its own clock.
+	UpdatedAt time.Time `json:"updated_at"`
+
 	// Raw is the row as loaded; mutations do not rewrite it.
 	Raw map[string]string `json:"raw,omitempty"`
 }

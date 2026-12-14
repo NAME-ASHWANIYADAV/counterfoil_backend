@@ -16,6 +16,7 @@ import (
 
 // Start begins the background tick.
 func (a *App) Start() {
+	a.startHRIS()
 	go func() {
 		// Reconcile anything the last run left PENDING before new work.
 		a.ReconcilePending()

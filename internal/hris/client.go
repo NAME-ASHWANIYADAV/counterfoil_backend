@@ -24,7 +24,8 @@ type Client struct {
 	hc     *http.Client
 }
 
-// NewClient returns a client for baseURL (the host, without /darwinbox).
+// NewClient returns a client for baseURL, the API root (for the stand-in,
+// the host followed by /darwinbox).
 func NewClient(baseURL, apiKey string, hc *http.Client) *Client {
 	if hc == nil {
 		hc = http.DefaultClient
@@ -33,16 +34,17 @@ func NewClient(baseURL, apiKey string, hc *http.Client) *Client {
 }
 
 // Delta returns records changed strictly after since, oldest change first.
+// Each carries the server's UpdatedAt.
 func (c *Client) Delta(ctx context.Context, since time.Time) ([]Associate, error) {
 	var out []Associate
-	err := c.call(ctx, "/darwinbox/api/employees/delta", map[string]string{"updated_since": since.Format(time.RFC3339Nano)}, &out)
+	err := c.call(ctx, "/api/employees/delta", map[string]string{"updated_since": since.Format(time.RFC3339Nano)}, &out)
 	return out, err
 }
 
 // Get returns one record by Associate ID.
 func (c *Client) Get(ctx context.Context, id string) (Associate, error) {
 	var out Associate
-	err := c.call(ctx, "/darwinbox/api/employee", map[string]string{"associate_id": id}, &out)
+	err := c.call(ctx, "/api/employee", map[string]string{"associate_id": id}, &out)
 	return out, err
 }
 

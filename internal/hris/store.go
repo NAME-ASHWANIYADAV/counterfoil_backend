@@ -22,7 +22,7 @@ func NewStore(assocs map[string]Associate, now func() time.Time) *Store {
 		now = time.Now
 	}
 	s := &Store{now: now, recs: make(map[string]Associate, len(assocs)), updated: make(map[string]time.Time, len(assocs))}
-	t := now()
+	t := stamp(now())
 	s.last = t
 	for id, a := range assocs {
 		s.recs[id] = a
@@ -36,6 +36,7 @@ func (s *Store) Get(id string) (Associate, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, ok := s.recs[id]
+	a.UpdatedAt = s.updated[id]
 	return a, ok
 }
 
@@ -65,7 +66,9 @@ func (s *Store) Delta(since time.Time) []Associate {
 	})
 	out := make([]Associate, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, s.recs[id])
+		a := s.recs[id]
+		a.UpdatedAt = s.updated[id]
+		out = append(out, a)
 	}
 	return out
 }
@@ -82,7 +85,7 @@ func (s *Store) mutate(id string, f func(a *Associate) error) error {
 	if err := f(&a); err != nil {
 		return err
 	}
-	t := s.now()
+	t := stamp(s.now())
 	if !t.After(s.last) {
 		t = s.last.Add(time.Nanosecond)
 	}
@@ -140,3 +143,7 @@ func (s *Store) Terminate(id string, date time.Time) error {
 		return nil
 	})
 }
+
+// stamp drops the monotonic reading and zone so a stamp survives a JSON
+// round trip unchanged.
+func stamp(t time.Time) time.Time { return t.UTC().Round(0) }

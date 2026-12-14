@@ -54,7 +54,7 @@ func TestServerWrongKeyIsStatusZeroInside200(t *testing.T) {
 	if out["status"] != float64(0) || out["message"] == "" {
 		t.Fatalf("out = %v", out)
 	}
-	c := NewClient(srv.URL, "wrong", srv.Client())
+	c := NewClient(srv.URL+"/darwinbox", "wrong", srv.Client())
 	_, err := c.Get(context.Background(), "90001")
 	var re *RemoteError
 	if !errors.As(err, &re) || re.Message == "" {
@@ -90,7 +90,7 @@ func TestServerGetIs405(t *testing.T) {
 
 func TestClientRoundTrip(t *testing.T) {
 	s, srv := newTestServer(t)
-	c := NewClient(srv.URL, testKey, srv.Client())
+	c := NewClient(srv.URL+"/darwinbox", testKey, srv.Client())
 	ctx := context.Background()
 
 	got, err := c.Get(ctx, "90001")
@@ -147,5 +147,27 @@ func TestServerQualityReport(t *testing.T) {
 	}
 	if out.Status != 1 || len(out.Data) != 1 || out.Data[0].AssociateID != "90002" {
 		t.Fatalf("out = %+v", out)
+	}
+}
+
+func TestDeltaItemsCarryUpdatedAt(t *testing.T) {
+	s, srv := newTestServer(t)
+	since := s.UpdatedAt("90001")
+	_ = s.SetDOJ("90002", day(2026, 12, 20))
+	out := post(t, srv.URL+"/darwinbox/api/employees/delta", testKey,
+		`{"updated_since":"`+since.Format(time.RFC3339Nano)+`"}`)
+	items, _ := out["data"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("data = %v", out["data"])
+	}
+	if got := items[0].(map[string]any)["updated_at"]; got != s.UpdatedAt("90002").Format(time.RFC3339Nano) {
+		t.Fatalf("updated_at = %v, want %v", got, s.UpdatedAt("90002"))
+	}
+	delta, err := NewClient(srv.URL+"/darwinbox", testKey, srv.Client()).Delta(context.Background(), since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(delta) != 1 || !delta[0].UpdatedAt.Equal(s.UpdatedAt("90002")) {
+		t.Fatalf("client delta = %+v", delta)
 	}
 }

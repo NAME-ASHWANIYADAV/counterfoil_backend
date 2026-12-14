@@ -95,6 +95,36 @@ func (s *Store) mutate(id string, f func(a *Associate) error) error {
 	return nil
 }
 
+// OfferUpdate is an accepted offer written back to the HRIS.
+type OfferUpdate struct {
+	ID, OfferRef, OfferStatus, Name, Location, ManagerID, PersonalEmail, DocumentSHA256 string
+	DOJ                                                                                 time.Time
+}
+
+// AcceptOffer records an accepted offer. A new candidate becomes a
+// Pending associate with the offer's date of joining (so the delta shows
+// a pending joiner); a Pending associate is updated; anyone else is
+// refused.
+func (s *Store) AcceptOffer(u OfferUpdate) error {
+	s.mu.Lock()
+	_, exists := s.recs[u.ID]
+	if !exists {
+		s.recs[u.ID] = Associate{ID: u.ID, Status: "Pending", ContractType: "Employee", AddedDate: stamp(s.now()).Truncate(24 * time.Hour)}
+	}
+	s.mu.Unlock()
+	return s.mutate(u.ID, func(a *Associate) error {
+		if a.Status != "Pending" {
+			return fmt.Errorf("hris: %s is %s, not a candidate: an offer cannot be written onto the record", u.ID, a.Status)
+		}
+		a.Name, a.DOJ, a.Location, a.L1ManagerID = u.Name, u.DOJ, u.Location, u.ManagerID
+		if u.PersonalEmail != "" {
+			a.PersonalEmail = u.PersonalEmail
+		}
+		a.OfferRef, a.OfferStatus, a.OfferDocumentSHA256 = u.OfferRef, u.OfferStatus, u.DocumentSHA256
+		return nil
+	})
+}
+
 // SetDOJ changes the date of joining.
 func (s *Store) SetDOJ(id string, date time.Time) error {
 	return s.mutate(id, func(a *Associate) error { a.DOJ = date; return nil })

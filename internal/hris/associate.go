@@ -76,6 +76,13 @@ type Associate struct {
 	SeparationRevokeReason string `json:"separation_revoke_reason"`
 	SeparationCategory     string `json:"separation_category"`
 
+	// Offer fields: written only by the stand-in's offer write-back (an
+	// accepted offer with its signed document attached); not workbook
+	// columns.
+	OfferRef            string `json:"offer_ref,omitempty"`
+	OfferStatus         string `json:"offer_status,omitempty"`
+	OfferDocumentSHA256 string `json:"offer_document_sha256,omitempty"`
+
 	// UpdatedAt is when the stand-in last changed this record. The store
 	// fills it on read; the workbook has no such column. A poller advances
 	// its cursor from these server values, never from its own clock.

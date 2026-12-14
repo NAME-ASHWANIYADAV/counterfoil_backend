@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"counterfoil/internal/adapters"
+	"counterfoil/internal/adapters/darwinbox"
 	"counterfoil/internal/adapters/esign"
 	"counterfoil/internal/adapters/fault"
 	"counterfoil/internal/adapters/standin"
@@ -55,6 +56,9 @@ func buildRegistry(cfg Config) (*adapters.Registry, map[string]*fault.Injector, 
 			docs := DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
 			ad = esign.New(strings.TrimRight(cfg.MocksURL, "/")+"/esign/restapi", "standin-account", c,
 				&http.Client{Timeout: cfg.DispatchTimeout}, docs.Get)
+		case "darwinbox_standin":
+			// The Darwinbox stand-in the intake poller reads (HRISURL).
+			ad = darwinbox.New(cfg.HRISURL, cfg.HRISKey, c, &http.Client{Timeout: cfg.DispatchTimeout})
 		default:
 			return nil, nil, fmt.Errorf("contract %s: no adapter implementation for %q", p, c.Adapter)
 		}

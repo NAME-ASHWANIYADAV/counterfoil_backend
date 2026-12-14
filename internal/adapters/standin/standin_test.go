@@ -64,12 +64,17 @@ func TestContractAndBindingsLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBindings: %v", err)
 	}
-	// The esign family has its own stand-in adapter (internal/adapters/esign);
+	// The esign family has its own stand-in adapter (internal/adapters/esign)
+	// and the hris family the Darwinbox stand-in's (internal/adapters/darwinbox);
 	// every other family is bound to this one.
 	if b.Families["esign"] != "esign_standin" {
 		t.Fatalf("family esign bound to %q, want esign_standin", b.Families["esign"])
 	}
+	if b.Families["hris"] != "darwinbox_standin" {
+		t.Fatalf("family hris bound to %q, want darwinbox_standin", b.Families["hris"])
+	}
 	delete(b.Families, "esign")
+	delete(b.Families, "hris")
 	reg := adapters.NewRegistry(b)
 	if err := reg.Register(New("http://127.0.0.1:1", c, nil)); err != nil {
 		t.Fatal(err)

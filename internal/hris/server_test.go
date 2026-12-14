@@ -171,3 +171,34 @@ func TestDeltaItemsCarryUpdatedAt(t *testing.T) {
 		t.Fatalf("client delta = %+v", delta)
 	}
 }
+
+// The stand-in's offer write-back: an accepted offer for a new candidate
+// creates a Pending associate with the DOJ (which the delta then shows,
+// so intake raises joiner.pending), and carries the offer's reference and
+// signed document hash for read-back. A non-candidate is refused inside 200.
+func TestServerOfferUpdateCreatesPendingJoiner(t *testing.T) {
+	s, srv := newTestServer(t)
+	body := `{"associate_id":"77001","offer_ref":"OFFER-77001-1","offer_status":"accepted","name":"Ravi Example",
+	  "doj":"2027-01-11","location":"Gurugram","manager_id":"EMP-0870","personal_email":"ravi@mail.example",
+	  "document_sha256":"` + strings.Repeat("ab", 32) + `"}`
+	out := post(t, srv.URL+"/darwinbox/api/offers/update", testKey, body)
+	if out["status"] != float64(1) {
+		t.Fatalf("out = %v", out)
+	}
+	a, ok := s.Get("77001")
+	if !ok || a.Status != "Pending" || a.DOJ.Format(time.DateOnly) != "2027-01-11" || a.OfferRef != "OFFER-77001-1" ||
+		a.OfferStatus != "accepted" || a.OfferDocumentSHA256 != strings.Repeat("ab", 32) || a.PersonalEmail != "ravi@mail.example" {
+		t.Fatalf("record = %+v", a)
+	}
+	if d := s.Delta(time.Time{}); len(d) == 0 || d[len(d)-1].ID != "77001" {
+		t.Fatal("the write-back is not in the delta")
+	}
+	out = post(t, srv.URL+"/darwinbox/api/offers/update", testKey, strings.Replace(body, "77001", "90001", 2))
+	if out["status"] != float64(0) {
+		t.Fatalf("an offer written onto an active employee was accepted: %v", out)
+	}
+	out = post(t, srv.URL+"/darwinbox/api/offers/update", testKey, `{"associate_id":"77002","offer_ref":"x"}`)
+	if out["status"] != float64(0) {
+		t.Fatalf("an incomplete write-back was accepted: %v", out)
+	}
+}

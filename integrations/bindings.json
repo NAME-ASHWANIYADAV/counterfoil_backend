@@ -7,6 +7,7 @@
     "payroll": "standin",
     "mail": "standin",
     "canary": "standin",
-    "esign": "esign_standin"
+    "esign": "esign_standin",
+    "hris": "darwinbox_standin"
   }
 }

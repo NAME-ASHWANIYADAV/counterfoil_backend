@@ -1,0 +1,20 @@
+{
+  "format": "counterfoil.adapter/v1",
+  "adapter": "darwinbox_standin",
+  "system": "Darwinbox stand-in (POST-only API with an api_key header; errors inside HTTP 200; not Darwinbox)",
+  "mode": "standin",
+  "auth": "api_key",
+  "env": ["CFOIL_HRIS_API_KEY"],
+  "read_fields": ["associate_id", "service_status", "date_of_joining", "offer_ref", "offer_status", "offer_document_sha256"],
+  "actions": {
+    "hris.offer.update": {
+      "identity_fields": ["offer_ref", "document_sha256"],
+      "write_fields": ["employee_id", "offer_ref", "offer_status", "name", "doj", "location", "manager_id", "personal_email", "document_sha256"],
+      "idempotency": "convergent",
+      "read_back": "by_id",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {}
+    }
+  }
+}

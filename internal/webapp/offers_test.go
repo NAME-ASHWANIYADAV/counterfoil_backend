@@ -20,11 +20,11 @@ import (
 // offers package active and one offer drafted by HR Ops.
 func newOfferServer(t *testing.T, opts ...func(*kernel.Config)) (*Server, *kernel.App, string) {
 	t.Helper()
-	f := adaptertest.New("esignfake", "esign.envelope.create", "esign.envelope.void", "esign.envelope.correct")
+	f := adaptertest.New("esignfake", "esign.envelope.create", "esign.envelope.void", "esign.envelope.correct", "hris.offer.update")
 	spec := f.Spec.Actions["esign.envelope.create"]
 	spec.WriteFields = []string{"employee_id", "offer_ref", "signer_name", "signer_email", "document_hash", "template_version", "subject"}
 	f.Spec.Actions["esign.envelope.create"] = spec
-	reg := adapters.NewRegistry(adapters.Bindings{Format: adapters.BindingsFormat, Families: map[string]string{"esign": f.Name()}})
+	reg := adapters.NewRegistry(adapters.Bindings{Format: adapters.BindingsFormat, Families: map[string]string{"esign": f.Name(), "hris": f.Name()}})
 	if err := reg.Register(f); err != nil {
 		t.Fatal(err)
 	}

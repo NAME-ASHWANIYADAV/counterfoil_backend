@@ -63,6 +63,44 @@ func NewServer(store *Store, apiKey string, quality []Issue) http.Handler {
 		}
 		ok(w, a, nil)
 	}))
+	// The offer write-back (Journey B step 6). Darwinbox's public docs
+	// describe no such endpoint; this is the stand-in's own.
+	mux.HandleFunc("/darwinbox/api/offers/update", api(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ID             string `json:"associate_id"`
+			OfferRef       string `json:"offer_ref"`
+			OfferStatus    string `json:"offer_status"`
+			Name           string `json:"name"`
+			DOJ            string `json:"doj"`
+			Location       string `json:"location"`
+			ManagerID      string `json:"manager_id"`
+			PersonalEmail  string `json:"personal_email"`
+			DocumentSHA256 string `json:"document_sha256"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		doj, err := time.Parse(time.DateOnly, body.DOJ)
+		switch {
+		case body.ID == "" || body.OfferRef == "" || body.Name == "" || body.DocumentSHA256 == "":
+			fail(w, "associate_id, offer_ref, name and document_sha256 are required")
+			return
+		case body.OfferStatus != "accepted":
+			fail(w, "offer_status must be accepted")
+			return
+		case err != nil:
+			fail(w, "doj must be yyyy-mm-dd")
+			return
+		}
+		if err := store.AcceptOffer(OfferUpdate{ID: body.ID, OfferRef: body.OfferRef, OfferStatus: body.OfferStatus,
+			Name: body.Name, Location: body.Location, ManagerID: body.ManagerID, PersonalEmail: body.PersonalEmail,
+			DocumentSHA256: body.DocumentSHA256, DOJ: doj}); err != nil {
+			fail(w, err.Error())
+			return
+		}
+		a, _ := store.Get(body.ID)
+		ok(w, a, map[string]any{"stand_in": true, "note": "stand-in only: offer write-back, not a documented Darwinbox API"})
+	}))
 	mux.HandleFunc("/darwinbox/api/demo/{mutation}", api(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			ID         string `json:"associate_id"`

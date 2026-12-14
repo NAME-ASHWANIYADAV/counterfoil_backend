@@ -1,7 +1,7 @@
 {
  "format": "counterfoil.package/v1",
  "name": "offers",
- "version": "1.2.0",
+ "version": "1.3.0",
  "service_line": "Offer e-signature",
  "description": "From an offer drafted by HR Ops to an envelope out for the candidate's signature: the offer is rendered from a versioned HTML template, HR Admin (a different person) approves it under RSV-2 with the mandate bound to the rendered document's hash, and the envelope is created through the esign binding only after a search by our reference finds none. A document changed after approval is refused and goes back to HR Admin. Ships inactive: a named HR administrator and a second person activate it after cfoil check passes.",
  "steps": [
@@ -48,6 +48,31 @@
    "impl": "esign_document",
    "auto": true,
    "depends_on": ["signature"]
+  },
+  {
+   "id": "hris_update",
+   "n": 5,
+   "title": "Darwinbox: offer accepted, signed document attached (read back by Associate ID, attributed); the HRIS then shows a pending joiner and Journey A starts",
+   "kind": "effect",
+   "auto": true,
+   "depends_on": ["signed_doc"],
+   "effect": {
+    "action": "hris.offer.update",
+    "target": "hris",
+    "read_back": {"strategy": "attributed", "collection": "darwinbox/employees"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "compensable"
+   }
+  },
+  {
+   "id": "close",
+   "n": 6,
+   "title": "Offer case closed once the write-back is verified",
+   "kind": "rule",
+   "impl": "close_case",
+   "auto": true,
+   "depends_on": ["hris_update"]
   },
   {
    "id": "void",

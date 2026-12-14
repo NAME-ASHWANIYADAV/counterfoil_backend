@@ -216,7 +216,7 @@ func Envelope(action string, args map[string]any) map[string]any {
 }
 
 // privateArgs are bound by hash in a request envelope.
-var privateArgs = []string{"signer_email"}
+var privateArgs = []string{"signer_email", "personal_email"}
 
 func boundArgs(args map[string]any) map[string]any {
 	out, copied := args, false

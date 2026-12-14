@@ -1035,7 +1035,7 @@ func (a *App) maybeCloseCase(caseID string) {
 			ActorType: "agent", ActorID: "kernel",
 			Data: map[string]any{"statement": fmt.Sprintf(
 				"%d effects issued or released, %d confirmed by read-back, %d refusals on record",
-				issued, revoked, probes), "retention": "exit-records, 8 years (policy)"}})
+				issued, revoked, probes), "retention": retentionFor(c.Package)}})
 		a.setStep(caseID, "close", core.StepDone, "agent:kernel", false, "internal", "case closed")
 	}
 }
@@ -1050,4 +1050,12 @@ func (a *App) StepDefs(c *core.Case) []StepDef {
 	copy(defs, p.Manifest.Steps)
 	sort.Slice(defs, func(i, j int) bool { return defs[i].N < defs[j].N })
 	return defs
+}
+
+// retentionFor names the retention class of a closed case's records.
+func retentionFor(pkg string) string {
+	if pkg == "offers" {
+		return "offer records (policy)"
+	}
+	return "exit-records, 8 years (policy)"
 }

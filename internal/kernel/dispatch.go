@@ -312,6 +312,15 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["probe"] = factStr(c, "canary_probe")
 	case "esign.envelope.create":
 		a.esignArgs(c, args)
+	case "hris.offer.update":
+		args["offer_ref"] = c.ID
+		args["offer_status"] = "accepted"
+		args["name"] = factStr(c, "candidate_name")
+		args["doj"] = factStr(c, "joining_date")
+		args["location"] = factStr(c, "location")
+		args["manager_id"] = factStr(c, "manager_id")
+		args["personal_email"] = a.offerEmail(c.ID)
+		args["document_sha256"] = factStr(c, "signed_document_hash")
 	case "esign.envelope.void":
 		args["offer_ref"] = c.ID
 		args["envelope_id"] = factStr(c, "void_envelope")

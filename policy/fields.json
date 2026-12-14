@@ -1,0 +1,33 @@
+{
+  "format": "counterfoil.fields/v1",
+  "note": "Spec §6, field filtering (the third layer, after action permissions and record scope). The server filters every page and JSON response by the viewer's role before a template sees it. A role not listed here is allowed no field. own_fields apply when the record is the viewer's own.",
+  "fields": {
+    "id": "employee id",
+    "name": "full name",
+    "title": "role or designation",
+    "manager_id": "L1 manager's employee id",
+    "location": "work location",
+    "join_date": "date of joining",
+    "email": "mailbox",
+    "monthly_gross_inr": "monthly gross salary",
+    "basic_share": "basic as a share of gross",
+    "leave_balance_days": "earned-leave balance",
+    "assets": "IT asset tags (kit)",
+    "card_id": "access card id",
+    "payroll_id": "payroll id",
+    "case.facts": "a case's computed facts",
+    "case.ff": "full-and-final settlement lines and amounts",
+    "receipt.data": "the body of a receipt"
+  },
+  "roles": {
+    "hrops":   {"fields": ["*"]},
+    "hradmin": {"fields": ["*"]},
+    "auditor": {"fields": ["*"], "note": "all records, read-only"},
+    "payroll": {"fields": ["id", "name", "title", "manager_id", "location", "join_date", "monthly_gross_inr", "basic_share",
+                           "leave_balance_days", "payroll_id", "case.facts", "case.ff"]},
+    "manager": {"fields": ["id", "name", "title", "join_date"], "own_fields": ["*"]},
+    "leaver":  {"fields": ["id", "name", "title"], "own_fields": ["*"]},
+    "it":      {"fields": ["id", "name", "title", "manager_id", "location", "join_date", "assets"]},
+    "admin":   {"fields": ["id", "name", "title", "location", "join_date", "card_id"]}
+  }
+}

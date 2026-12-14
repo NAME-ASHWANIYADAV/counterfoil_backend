@@ -75,7 +75,11 @@ func (s *Server) receiptPage(w http.ResponseWriter, r *http.Request) {
 	default:
 		v.CoverNote = fmt.Sprintf("chain-protected; the next checkpoint will countersign it (last checkpoint: seq %d)", cp.UptoSeq)
 	}
-	if len(rc.Data) > 0 {
+	own := false
+	if c, ok := s.app.Case(rc.CaseID); ok {
+		own = u.EmpID != "" && c.EmployeeID == u.EmpID
+	}
+	if len(rc.Data) > 0 && s.app.FieldPolicy().Allows(u.Role, own, "receipt.data") {
 		b, _ := json.MarshalIndent(rc.Data, "", "  ")
 		v.DataJSON = string(b)
 	}
@@ -85,11 +89,12 @@ func (s *Server) receiptPage(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------- people
 
 type personRow struct {
-	E           core.Employee
+	E           core.Employee `field:"subject"`
 	ManagerName string
 	Case        *core.Case
 	CaseDone    int
 	CaseAll     int
+	ShowLeave   bool
 }
 
 func (s *Server) peoplePage(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +107,7 @@ func (s *Server) peoplePage(w http.ResponseWriter, r *http.Request) {
 		if !canSeeEmployee(u, e) {
 			continue
 		}
-		row := personRow{E: e}
+		row := personRow{E: e, ShowLeave: s.app.FieldPolicy().Allows(u.Role, u.EmpID != "" && u.EmpID == e.ID, "leave_balance_days")}
 		if m, ok := s.app.Employee(e.ManagerID); ok {
 			row.ManagerName = m.Name
 		}
@@ -121,7 +126,7 @@ func (s *Server) peoplePage(w http.ResponseWriter, r *http.Request) {
 }
 
 type personVM struct {
-	E        core.Employee
+	E        core.Employee `field:"subject"`
 	Manager  core.Employee
 	Case     *core.Case
 	Clocks   []*core.Obligation
@@ -132,6 +137,7 @@ type personVM struct {
 	CardErr  string
 	CardNone bool
 	Receipts []core.Receipt
+	Show     map[string]bool // fields this viewer may see on this record
 }
 
 func (s *Server) personPage(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +154,10 @@ func (s *Server) personPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "403: a manager sees their own reports, not the wider workforce", http.StatusForbidden)
 		return
 	}
-	v := personVM{E: e}
+	v := personVM{E: e, Show: map[string]bool{}}
+	for f := range s.app.FieldPolicy().Fields {
+		v.Show[f] = s.app.FieldPolicy().Allows(u.Role, u.EmpID != "" && u.EmpID == e.ID, f)
+	}
 	v.Manager, _ = s.app.Employee(e.ManagerID)
 	if c, has := s.app.CaseForEmployee(e.ID); has {
 		v.Case = c
@@ -163,14 +172,21 @@ func (s *Server) personPage(w http.ResponseWriter, r *http.Request) {
 	// Live reads of the targets' own records — the same reads the
 	// dispatcher's read-back performs. An absent record is a clean fact
 	// (a joiner before provisioning); a transport failure is an error.
-	if d, err := s.app.LiveDirectory(e.Email); err == nil {
+	// The live records carry the mailbox and the card: read them only
+	// for a viewer who may see those fields.
+	fp, own := s.app.FieldPolicy(), u.EmpID != "" && u.EmpID == e.ID
+	if !fp.Allows(u.Role, own, "email") {
+		v.DirNone = true
+	} else if d, err := s.app.LiveDirectory(e.Email); err == nil {
 		v.Dir = d
 	} else if strings.Contains(err.Error(), "404") || strings.Contains(err.Error(), "no email") {
 		v.DirNone = true
 	} else {
 		v.DirErr = err.Error()
 	}
-	if c, err := s.app.LiveCard(e.CardID); err == nil {
+	if !fp.Allows(u.Role, own, "card_id") {
+		v.CardNone = true
+	} else if c, err := s.app.LiveCard(e.CardID); err == nil {
 		v.Card = c
 	} else if strings.Contains(err.Error(), "404") || strings.Contains(err.Error(), "no card") {
 		v.CardNone = true
@@ -232,7 +248,7 @@ func (s *Server) clocksPage(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------- settlement statement
 
 type settlementVM struct {
-	C        *core.Case
+	C        *core.Case `field:"subject"`
 	Emp      core.Employee
 	FF       *kernel.FFFacts
 	Released bool

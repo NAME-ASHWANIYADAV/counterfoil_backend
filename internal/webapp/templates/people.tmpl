@@ -13,9 +13,9 @@
       <td><a href="/people/{{.E.ID}}"><b>{{.E.Name}}</b></a></td>
       <td><span class="hash">{{.E.ID}}</span></td>
       <td>{{.E.Title}}</td>
-      <td class="note">{{.E.Location}}</td>
+      <td class="note">{{if .E.Location}}{{.E.Location}}{{else}}—{{end}}</td>
       <td class="note">{{if .ManagerName}}{{.ManagerName}}{{else}}—{{end}}</td>
-      <td class="num">{{printf "%.1f" .E.LeaveBalanceDays}}</td>
+      <td class="num">{{if .ShowLeave}}{{printf "%.1f" .E.LeaveBalanceDays}}{{else}}<span class="note">—</span>{{end}}</td>
       <td>{{if .Case}}
         <a href="/cases/{{.Case.ID}}"><span class="pill {{if eq (printf "%s" .Case.Status) "open"}}p-running{{else}}p-done{{end}}">{{.Case.ID}} · {{.CaseDone}}/{{.CaseAll}} steps</span></a>
       {{else}}<span class="note">active — no exit on record</span>{{end}}</td>

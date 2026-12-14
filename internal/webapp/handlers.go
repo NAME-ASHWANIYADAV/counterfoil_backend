@@ -19,7 +19,7 @@ import (
 )
 
 func (s *Server) routes() {
-	m := s.mux
+	m := recMux{s}
 	m.Handle("GET /static/", http.FileServerFS(staticFS))
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
 
@@ -160,7 +160,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 type chatVM struct {
 	Emp       core.Employee
 	Msgs      []kernel.ChatMsg
-	Case      *core.Case
+	Case      *core.Case `field:"subject"`
 	StepsDone int
 	StepsAll  int
 	Pending   pendingIntake
@@ -214,7 +214,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------- my exit (the leaver's case room)
 
 type myexitVM struct {
-	C            caseVM
+	C            CaseVM
 	Tasks        []*core.Task
 	ClocksClosed int
 	ClocksAll    int
@@ -601,8 +601,8 @@ type clockVM struct {
 	DaysLeft int
 }
 
-type caseVM struct {
-	C         *core.Case
+type CaseVM struct {
+	C         *core.Case `field:"subject"`
 	Emp       core.Employee
 	Steps     []stepVM
 	Clocks    []clockVM
@@ -616,8 +616,8 @@ type caseVM struct {
 	StepsAll  int
 }
 
-func (s *Server) buildCaseVM(c *core.Case, forLeaver bool) caseVM {
-	vm := caseVM{C: c, Coverage: map[string]int{}}
+func (s *Server) buildCaseVM(c *core.Case, forLeaver bool) CaseVM {
+	vm := CaseVM{C: c, Coverage: map[string]int{}}
 	vm.Emp, _ = s.app.Employee(c.EmployeeID)
 	defs := s.app.StepDefs(c)
 	doneAuto, doneAll := 0, 0
@@ -703,7 +703,7 @@ func (s *Server) casesPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type row struct {
-		C       *core.Case
+		C       *core.Case `field:"subject"`
 		Emp     core.Employee
 		Auto    string
 		Open    int
@@ -761,10 +761,10 @@ func (s *Server) casePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type vmT struct {
-		caseVM
+		CaseVM
 		Participants []participant
 	}
-	vm := vmT{caseVM: s.buildCaseVM(c, false)}
+	vm := vmT{CaseVM: s.buildCaseVM(c, false)}
 	// Who touched this case, read from the record: the leaver, their
 	// manager, and every named approver with the state of their decision.
 	vm.Participants = append(vm.Participants, participant{Who: "Leaver", Name: vm.Emp.Name,
@@ -1374,7 +1374,7 @@ func (s *Server) letterPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	type vm struct {
-		C    *core.Case
+		C    *core.Case `field:"subject"`
 		Emp  core.Employee
 		Seq  int64
 		Hash string

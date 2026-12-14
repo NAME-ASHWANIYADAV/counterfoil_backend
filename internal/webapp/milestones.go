@@ -37,7 +37,7 @@ func (s *Server) milestonesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	rep := s.app.MilestoneReport(d)
 	if wantsJSON(r) {
-		writeJSON(w, http.StatusOK, rep)
+		s.writeJSON(w, r, http.StatusOK, rep)
 		return
 	}
 	s.render(w, r, "milestones", "milestones", "Milestones", milestonesVM{Today: today, Rep: rep})

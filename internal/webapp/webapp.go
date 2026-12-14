@@ -39,6 +39,7 @@ type Server struct {
 	lastAudit   []audit.Check
 	lastAuditAt time.Time
 	hookLimiter *ipLimiter // per-address limit on /hooks/docusign
+	getRoutes   []string   // GET patterns, in registration order
 }
 
 func New(app *kernel.App) (*Server, error) {
@@ -51,27 +52,7 @@ func New(app *kernel.App) (*Server, error) {
 			if !ok {
 				return fmt.Sprint(v)
 			}
-			neg := ""
-			if f < 0 {
-				neg, f = "−", -f
-			}
-			s := fmt.Sprintf("%.2f", f)
-			// Indian grouping: 12,34,567.00
-			parts := strings.SplitN(s, ".", 2)
-			ip := parts[0]
-			if len(ip) > 3 {
-				head, tail := ip[:len(ip)-3], ip[len(ip)-3:]
-				var hp []string
-				for len(head) > 2 {
-					hp = append([]string{head[len(head)-2:]}, hp...)
-					head = head[:len(head)-2]
-				}
-				if head != "" {
-					hp = append([]string{head}, hp...)
-				}
-				ip = strings.Join(hp, ",") + "," + tail
-			}
-			return neg + "₹" + ip + "." + parts[1]
+			return kernel.FormatINR(f)
 		},
 		"timefmt": func(t time.Time) string {
 			if t.IsZero() {
@@ -149,8 +130,9 @@ type Page struct {
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name, active, titleStr string, data any) {
 	u, _ := s.user(r)
+	// Templates receive already-filtered data (spec §6).
 	p := Page{Title: titleStr, Active: active, User: u, Flash: s.takeFlash(r),
-		Kill: s.app.Kill(), Partial: r.URL.Query().Get("partial") == "1", Data: data}
+		Kill: s.app.Kill(), Partial: r.URL.Query().Get("partial") == "1", Data: s.filterFor(u, data)}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	tname := name
 	if p.Partial {

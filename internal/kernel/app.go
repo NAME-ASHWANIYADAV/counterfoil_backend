@@ -80,6 +80,7 @@ type App struct {
 	users       map[string]core.User
 	employees   map[string]core.Employee
 	reserved    []ReservedDef
+	fields      *FieldPolicy // policy/fields.json, beside the reserved floor
 	packages    map[string]*Package
 	cases       map[string]*core.Case
 	approvals   map[string]*core.Approval
@@ -304,6 +305,11 @@ func (a *App) loadStatics() error {
 		return fmt.Errorf("reserved: %w", err)
 	}
 	a.reserved = rsv
+	fp, err := LoadFieldPolicy(filepath.Join(filepath.Dir(a.cfg.PolicyPath), "fields.json"))
+	if err != nil {
+		return err
+	}
+	a.fields = fp
 	rp, err := LoadRules(a.cfg.RulesPath)
 	if err != nil {
 		return fmt.Errorf("rules: %w", err)

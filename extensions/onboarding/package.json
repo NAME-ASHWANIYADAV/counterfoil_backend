@@ -1,9 +1,9 @@
 {
  "format": "counterfoil.package/v1",
  "name": "onboarding",
- "version": "2.0.0",
+ "version": "2.1.0",
  "service_line": "Joiner readiness",
- "description": "From a pending joiner in the HRIS to a ready first day: kit from the rules and confirmed by HR Ops, laptop ticket, account created disabled, joining mail, readiness check, account enabled on the day. Actions are vendor-neutral; integrations/bindings.json decides which system carries each. Ships inactive: a named HR administrator and a second person activate it after cfoil check passes.",
+ "description": "From a pending joiner in the HRIS to a ready first day: kit from the rules and confirmed by HR Ops, laptop ticket, account created disabled, joining mail, seat and access-card row in Admin's sheet with a note to Admin, readiness check, account enabled on the day; a DOJ change updates the ticket and the row, a withdrawal compensates each effect. Actions are vendor-neutral; integrations/bindings.json decides which system carries each. Ships inactive: a named HR administrator and a second person activate it after cfoil check passes.",
  "steps": [
   {
    "id": "intake",
@@ -73,9 +73,52 @@
    }
   },
   {
-   "id": "welcome_mail",
+   "id": "seat_card",
    "at": "doj-10",
    "n": 6,
+   "title": "Seat and access-card request: an Issue row in Admin's sheet",
+   "kind": "effect",
+   "auto": true,
+   "depends_on": ["kit_confirm"],
+   "effect": {
+    "action": "cards.issue",
+    "target": "cards",
+    "read_back": {"strategy": "attributed", "collection": "cards/requests"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "compensable"
+   }
+  },
+  {
+   "id": "seat_card_note",
+   "at": "doj-10",
+   "n": 7,
+   "title": "Note to Admin about the new row",
+   "kind": "effect",
+   "auto": true,
+   "depends_on": ["seat_card"],
+   "effect": {
+    "action": "mail.send",
+    "target": "mail",
+    "read_back": {"strategy": "attributed", "collection": "mail/messages"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "irreversible"
+   }
+  },
+  {
+   "id": "seat_card_check",
+   "n": 8,
+   "title": "Admin's row shows Done with a seat and card number (observed)",
+   "kind": "rule",
+   "impl": "admin_row",
+   "auto": true,
+   "depends_on": ["seat_card"]
+  },
+  {
+   "id": "welcome_mail",
+   "at": "doj-10",
+   "n": 9,
    "title": "Joining-formalities mail to the personal address",
    "kind": "effect",
    "auto": true,
@@ -92,7 +135,7 @@
   {
    "id": "day1_check",
    "at": "doj-1",
-   "n": 7,
+   "n": 10,
    "title": "Readiness re-checked against each system's own record",
    "kind": "rule",
    "impl": "clearance",
@@ -102,7 +145,7 @@
   {
    "id": "enable",
    "at": "doj",
-   "n": 8,
+   "n": 11,
    "title": "Account enabled on the joining day",
    "kind": "effect",
    "auto": true,
@@ -120,7 +163,7 @@
   },
   {
    "id": "ticket_update",
-   "n": 9,
+   "n": 12,
    "title": "Laptop ticket updated when the date of joining changes",
    "kind": "effect",
    "auto": true,
@@ -136,8 +179,25 @@
    }
   },
   {
+   "id": "seat_card_update",
+   "n": 13,
+   "title": "Admin row's Date updated when the date of joining changes",
+   "kind": "effect",
+   "auto": true,
+   "trigger": "joiner.doj_changed",
+   "depends_on": ["seat_card"],
+   "effect": {
+    "action": "cards.update",
+    "target": "cards",
+    "read_back": {"strategy": "attributed", "collection": "cards/requests"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "reversible"
+   }
+  },
+  {
    "id": "ticket_cancel",
-   "n": 11,
+   "n": 14,
    "title": "Laptop ticket closed with a note when the candidate withdraws",
    "kind": "effect",
    "auto": true,
@@ -154,7 +214,7 @@
   },
   {
    "id": "account_delete",
-   "n": 12,
+   "n": 15,
    "title": "Account deleted when the candidate withdraws",
    "kind": "effect",
    "auto": true,
@@ -170,8 +230,25 @@
    }
   },
   {
+   "id": "seat_card_cancel",
+   "n": 16,
+   "title": "Admin row set to Request = Cancelled when the candidate withdraws",
+   "kind": "effect",
+   "auto": true,
+   "trigger": "joiner.withdrawn",
+   "depends_on": ["seat_card"],
+   "effect": {
+    "action": "cards.cancel",
+    "target": "cards",
+    "read_back": {"strategy": "attributed", "collection": "cards/requests"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "irreversible"
+   }
+  },
+  {
    "id": "close",
-   "n": 20,
+   "n": 17,
    "title": "Case closed with its closure statement",
    "kind": "rule",
    "impl": "close_case",

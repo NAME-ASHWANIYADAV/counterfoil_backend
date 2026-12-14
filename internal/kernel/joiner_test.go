@@ -124,7 +124,12 @@ func TestJoinerPackageV2Runs(t *testing.T) {
 	if found == nil || found["email"] != "asha.verma@corp.example" {
 		t.Fatalf("account = %+v", found)
 	}
-	mail := mockRecords(t, srv, "mail/messages", "")
+	var mail []map[string]any
+	for _, m := range mockRecords(t, srv, "mail/messages", "") {
+		if m["type"] == "joining_formalities" {
+			mail = append(mail, m)
+		}
+	}
 	if len(mail) != 1 || mail[0]["email"] != "asha.70001@mail.example" {
 		t.Fatalf("mail = %+v", mail)
 	}
@@ -151,6 +156,13 @@ func TestJoinerPackageV2Runs(t *testing.T) {
 			}
 		}
 	}
+	// The case closes once Admin's row shows Done with a seat and card.
+	if cc, _ := a.Case(c.ID); cc.Status == core.CaseClosed {
+		t.Fatal("case closed before Admin filled the row")
+	}
+	row := sheetRowFor(t, srv, "70001")
+	adminEdits(t, srv, row["id"].(string), map[string]any{"status": "Done", "seat_no": "G-2", "card_no": "C-70001"})
+	a.Tick()
 	if cc, _ := a.Case(c.ID); cc.Status != core.CaseClosed {
 		t.Fatalf("case status = %s", cc.Status)
 	}

@@ -13,9 +13,16 @@ type JoinerRules struct {
 	Format             string                 `json:"format"`
 	UPNDomain          string                 `json:"upn_domain"`
 	UrgentWithin       int                    `json:"urgent_within_working_days"`
+	AdminSheet         AdminSheetRules        `json:"admin_sheet"`
 	Kits               []KitRule              `json:"kits"`
 	Eligibility        map[string]Eligibility `json:"eligibility"`
 	DefaultEligibility Eligibility            `json:"default_eligibility"`
+}
+
+// AdminSheetRules is how seat and access-card requests reach Admin.
+type AdminSheetRules struct {
+	DueBefore int    `json:"due_working_days_before_doj"` // default 2
+	Notify    string `json:"notify"`                      // Admin's mailbox; default admin.desk@<upn_domain>
 }
 
 // KitRule maps a joiner's band, unit and contract type to a kit.
@@ -62,6 +69,12 @@ func LoadJoinerRules(path string) (*JoinerRules, error) {
 	}
 	if jr.UrgentWithin == 0 {
 		jr.UrgentWithin = 3
+	}
+	if jr.AdminSheet.DueBefore == 0 {
+		jr.AdminSheet.DueBefore = 2
+	}
+	if jr.AdminSheet.Notify == "" {
+		jr.AdminSheet.Notify = "admin.desk@" + jr.UPNDomain
 	}
 	return &jr, nil
 }

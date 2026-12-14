@@ -234,10 +234,37 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["name"] = emp.Name
 		args["enabled"] = false
 	case "mail.send":
+		if def.ID == "seat_card_note" {
+			// The note to Admin: their mailbox, the row's due date.
+			args["type"] = "admin_seat_card_request"
+			args["name"] = emp.Name
+			args["email"] = a.joiners.AdminSheet.Notify
+			args["due"] = a.seatCardDue(c)
+			break
+		}
 		args["type"] = "joining_formalities"
 		args["name"] = emp.Name
 		args["email"] = a.personalEmail(emp.ID)
 		args["due"] = factStr(c, "joining_date")
+	case "cards.issue":
+		// Counterfoil's columns only; Admin's columns are never written.
+		args["type"] = "Issue"
+		args["name"] = emp.Name
+		args["date"] = factStr(c, "joining_date")
+		args["location"] = emp.Location
+		args["unit"] = factStr(c, "l1_unit")
+		args["requested_on"] = fdate(a.today())
+		args["request"] = "Open"
+		args["request_note"] = "seat and access card for a new joiner; please fill the row by " + a.seatCardDue(c)
+	case "cards.update":
+		args["ref"] = a.seatCardRef(c.ID)
+		args["date"] = factStr(c, "joining_date")
+		args["request"] = "Changed"
+		args["request_note"] = "date of joining changed; please fill the row by " + a.seatCardDue(c)
+	case "cards.cancel":
+		args["ref"] = a.seatCardRef(c.ID)
+		args["request"] = "Cancelled"
+		args["request_note"] = "the candidate withdrew: nothing to issue"
 	case "cards.revoke":
 		args["card_id"] = emp.CardID
 	case "payroll.stage":

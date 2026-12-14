@@ -55,3 +55,11 @@ type Health struct {
 	Detail    string    `json:"detail,omitempty"`
 	CheckedAt time.Time `json:"checked_at"`
 }
+
+// Lister is an optional capability: list the target's records carrying a
+// reference (every record when ref is ""). The Admin sheet needs it: rows
+// are matched by Ref, never by position, and zero or several rows with our
+// Ref are each a finding of their own.
+type Lister interface {
+	List(ctx context.Context, action, ref string) ([]Record, error)
+}

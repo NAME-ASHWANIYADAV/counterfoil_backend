@@ -79,6 +79,33 @@
       "lag_seconds": 0,
       "params": {"path": "/mail/messages", "collection": "mail/messages"}
     },
+    "cards.issue": {
+      "identity_fields": ["employee_id","type"],
+      "write_fields": ["employee_id","type","name","date","location","unit","requested_on","request","request_note"],
+      "idempotency": "search_before_create",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/cards/requests", "collection": "cards/requests"}
+    },
+    "cards.update": {
+      "identity_fields": ["ref","date"],
+      "write_fields": ["employee_id","ref","date","request","request_note"],
+      "idempotency": "convergent",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/cards/requests/update", "collection": "cards/requests"}
+    },
+    "cards.cancel": {
+      "identity_fields": ["ref"],
+      "write_fields": ["employee_id","ref","request","request_note"],
+      "idempotency": "convergent",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/cards/requests/update", "collection": "cards/requests"}
+    },
     "cards.revoke": {
       "identity_fields": [],
       "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],

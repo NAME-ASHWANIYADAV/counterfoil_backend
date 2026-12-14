@@ -80,12 +80,28 @@ func (a *Adapter) Send(ctx context.Context, in core.Intent) (adapters.Reply, err
 // lookup lists the target's records carrying our reference, retrying on
 // transport or decode errors.
 func (a *Adapter) lookup(ctx context.Context, in core.Intent) ([]map[string]any, error) {
-	p, err := a.params(in.Action)
+	return a.lookupRef(ctx, in.Action, core.Short(in.Key))
+}
+
+// List returns the records carrying ref (all records when ref is "").
+func (a *Adapter) List(ctx context.Context, action, ref string) ([]adapters.Record, error) {
+	recs, err := a.lookupRef(ctx, action, ref)
 	if err != nil {
 		return nil, err
 	}
-	u := fmt.Sprintf("%s/%s?client_ref=%s", a.base, p["collection"],
-		url.QueryEscape(core.Short(in.Key)))
+	out := make([]adapters.Record, len(recs))
+	for i, r := range recs {
+		out[i] = r
+	}
+	return out, nil
+}
+
+func (a *Adapter) lookupRef(ctx context.Context, action, ref string) ([]map[string]any, error) {
+	p, err := a.params(action)
+	if err != nil {
+		return nil, err
+	}
+	u := fmt.Sprintf("%s/%s?client_ref=%s", a.base, p["collection"], url.QueryEscape(ref))
 	var lastErr string
 	for try := 0; try < readBackTries; try++ {
 		if try > 0 {

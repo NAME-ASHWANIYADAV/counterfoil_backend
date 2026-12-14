@@ -66,8 +66,10 @@ var ladderRungs = []string{"reminder", "head", "board"}
 func ladderTimerID(taskID, rung string) string { return "ESC-" + taskID + "-" + rung }
 
 // startEscalation plans the ladder for a newly assigned task.
-func (a *App) startEscalation(t core.Task) {
-	today := a.today()
+func (a *App) startEscalation(t core.Task) { a.startEscalationFrom(t, a.today()) }
+
+// startEscalationFrom plans (or re-plans) the ladder counted from day T.
+func (a *App) startEscalationFrom(t core.Task, today time.Time) {
 	after := map[string]int{"reminder": a.esc.ReminderAfter, "head": a.esc.HeadAfter, "board": a.esc.BoardAfter}
 	for _, rung := range ladderRungs {
 		n := after[rung]

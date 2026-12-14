@@ -187,6 +187,15 @@ func (a *App) applyDOJChange(ev joinerEvent) bool {
 			a.runEffect(cc, def)
 		}
 	}
+	// The same Admin row, its Date updated (A1): one instance per new DOJ.
+	if a.seatCardRef(c.ID) != "" {
+		if def, ok := a.stepDef(c.ID, "seat_card_update@"+newDOJ); ok && def.Effect != nil {
+			cc, _ := a.Case(c.ID)
+			a.setStep(c.ID, def.ID, core.StepRunning, "agent:dispatcher", false, "", "date of joining changed to "+newDOJ)
+			a.runEffect(cc, def)
+		}
+	}
+	a.replanAdminTask(c.ID)
 	a.markApplied(ev, "date of joining changed to "+newDOJ)
 	a.Evaluate(c.ID) // re-plans the dated steps' timers from the new DOJ
 	return true

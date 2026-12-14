@@ -3,6 +3,11 @@
   "note": "Joiner readiness rules HR changes without a code change. Kits: the first rule whose every listed field matches wins; an empty list matches anything. When no rule matches (for example Band TBD), HR Ops chooses: a kit is never guessed. Eligibility is per contract type; a type not listed gets default.",
   "upn_domain": "corp.example",
   "urgent_within_working_days": 3,
+  "admin_sheet": {
+    "note": "Seat and access-card requests go to Admin's sheet as an Issue row, with a note to this address. Admin's row is due this many working days before the date of joining; after that the escalation ladder runs.",
+    "due_working_days_before_doj": 2,
+    "notify": "admin.desk@corp.example"
+  },
   "kits": [
     {
       "id": "tech-dev",

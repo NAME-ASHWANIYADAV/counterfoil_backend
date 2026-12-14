@@ -151,3 +151,12 @@ func (i *Injector) Health(ctx context.Context) adapters.Health {
 	}
 	return h
 }
+
+// List passes through to the wrapped adapter when it can list.
+func (i *Injector) List(ctx context.Context, action, ref string) ([]adapters.Record, error) {
+	l, ok := i.inner.(adapters.Lister)
+	if !ok {
+		return nil, fmt.Errorf("adapter %s cannot list records", i.inner.Name())
+	}
+	return l.List(ctx, action, ref)
+}

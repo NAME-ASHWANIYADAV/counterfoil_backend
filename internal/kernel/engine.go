@@ -38,7 +38,7 @@ func (a *App) Tick() {
 		a.Evaluate(c.ID)
 		// The deadline monitor keeps watching until every clock closes.
 		for _, def := range a.StepDefs(c) {
-			if def.Impl == "deadline_monitor" {
+			if def.Impl == "deadline_monitor" || def.Impl == "admin_row" {
 				if st := c.Steps[def.ID]; st != nil && st.Status == core.StepRunning {
 					a.runImpl(c.ID, def)
 				}
@@ -821,6 +821,8 @@ func (a *App) runImpl(caseID string, def StepDef) {
 		update(map[string]any{"ff": ff, "ff_total": ff.Total, "ff_period": ff.Period})
 		a.markStepDone(caseID, def, "agent:ff_compute", false, "",
 			fmt.Sprintf("final settlement ₹%.2f (%d lines, each cited)", ff.Total, len(ff.Lines)))
+	case "admin_row":
+		a.adminRowCheck(caseID, def)
 	case "deadline_monitor":
 		// Completes when every clock for the case is closed. A journey
 		// that declares no clocks has nothing to watch — done, and says so.

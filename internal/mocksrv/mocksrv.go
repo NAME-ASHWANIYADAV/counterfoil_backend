@@ -28,6 +28,7 @@ type Service struct {
 	Name       string
 	Collection string
 	Lie        bool
+	Down       bool              // the Admin sheet only: the workbook cannot be reached
 	Seen       map[string]string // Idempotency-Key -> record id (honoured)
 	Records    map[string]Record
 	Counter    int
@@ -42,7 +43,7 @@ type Server struct {
 
 func New(dataDir string, employeesPath string) (*Server, error) {
 	s := &Server{dir: dataDir, services: map[string]*Service{}, mux: http.NewServeMux()}
-	for _, name := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail"} {
+	for _, name := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail", "sheet"} {
 		s.services[name] = &Service{Name: name, Collection: collectionOf(name),
 			Seen: map[string]string{}, Records: map[string]Record{}}
 	}
@@ -70,6 +71,8 @@ func collectionOf(name string) string {
 		return "payments"
 	case "mail":
 		return "messages"
+	case "sheet":
+		return "requests"
 	default:
 		return "items"
 	}
@@ -158,6 +161,8 @@ func (s *Server) routes() {
 	// Delete is soft, as in Entra: the account stays in deleted items.
 	s.mux.HandleFunc("POST /directory/delete", s.setStatus("directory", "email", "deleted", Record{"enabled": false}))
 	s.mux.HandleFunc("POST /cards/revoke", s.setStatus("cards", "card_id", "revoked", nil))
+
+	s.sheetRoutes()
 
 	// Reads: the other team's own records.
 	for _, svc := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail"} {
@@ -396,6 +401,7 @@ func (s *Server) reset(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	for _, svc := range s.services {
 		svc.Lie = false
+		svc.Down = false
 	}
 	s.save()
 	s.mu.Unlock()
@@ -429,7 +435,7 @@ button{font:12.5px "Segoe UI";padding:4px 10px;border:1px solid var(--hair);back
  <p>Built and labelled by Team Init to Win It. These are not TBO's mocks. What is written here is the fact Counterfoil checks against.</p>
 </header>
 <main>
-{{range .}}
+{{range .Svcs}}
 <section>
  <h2>{{.Title}}
   <span>
@@ -447,6 +453,24 @@ button{font:12.5px "Segoe UI";padding:4px 10px;border:1px solid var(--hair);back
  </table>
 </section>
 {{end}}
+<section id="sheet">
+ <h2>Admin sheet — table "Requests" (seats and access cards)
+  <span>{{if .SheetDown}}<span class="lie">UNREACHABLE: file moved or login expired</span>{{else}}<span class="ok">reachable</span>{{end}}
+   <form method="post" action="/admin/sheet/down" style="display:inline"><input type="hidden" name="on" value="{{if .SheetDown}}0{{else}}1{{end}}">
+    <button>{{if .SheetDown}}Make reachable{{else}}Make unreachable{{end}}</button></form></span>
+ </h2>
+ <table>
+ <tr><th>Row</th><th>Ref</th><th>Type</th><th>Associate ID</th><th>Name</th><th>Date</th><th>Location</th><th>Unit</th><th>Requested On</th><th>Request</th>
+  <th style="background:#fff4e0">Status · Seat No · Card No · Admin Note (Admin's columns)</th></tr>
+ {{range .Sheet}}<tr><td>{{.id}}</td><td><span class="pill">{{.ref}}</span></td><td>{{.type}}</td><td>{{.employee_id}}</td><td>{{.name}}</td><td>{{.date}}</td>
+  <td>{{.location}}</td><td>{{.unit}}</td><td>{{.requested_on}}</td><td>{{.request}}</td>
+  <td><form method="post" action="/sheet/edit"><input type="hidden" name="id" value="{{.id}}">
+   <input name="status" value="{{.status}}" size="8" placeholder="Done / Cannot do"> <input name="seat_no" value="{{.seat_no}}" size="6" placeholder="seat">
+   <input name="card_no" value="{{.card_no}}" size="8" placeholder="card"> <input name="admin_note" value="{{.admin_note}}" size="12" placeholder="note">
+   <button>Save</button></form></td></tr>
+ {{else}}<tr><td colspan="11" style="color:#5d6a76">no rows</td></tr>{{end}}
+ </table>
+</section>
 <form method="post" action="/admin/reset"><button>Turn every lie mode off</button></form>
 <p style="color:#5d6a76;font-size:12px">A record created while lie mode is on simply does not exist here — that is the point.</p>
 </main>`))
@@ -490,7 +514,12 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, u)
 	}
+	data := struct {
+		Svcs      []uiSvc
+		Sheet     []Record
+		SheetDown bool
+	}{out, s.sheetUIRows(), s.services["sheet"].Down}
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = uiTmpl.Execute(w, out)
+	_ = uiTmpl.Execute(w, data)
 }

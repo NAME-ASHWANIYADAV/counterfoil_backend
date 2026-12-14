@@ -16,6 +16,15 @@
       "lag_seconds": 0,
       "params": {"path": "/itsm/tickets", "collection": "itsm/tickets"}
     },
+    "itsm.ticket.update": {
+      "identity_fields": ["ticket_id"],
+      "write_fields": ["employee_id","ticket_id","due","priority"],
+      "idempotency": "convergent",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/itsm/tickets/update", "collection": "itsm/tickets"}
+    },
     "directory.disable": {
       "identity_fields": [],
       "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],

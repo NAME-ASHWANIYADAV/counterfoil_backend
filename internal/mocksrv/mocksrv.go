@@ -149,6 +149,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /payroll/stage", s.create("payroll", "DRF"))
 	s.mux.HandleFunc("POST /payroll/payments", s.create("payroll", "PMT"))
 	s.mux.HandleFunc("POST /canarysys/items", s.create("canarysys", "CNY"))
+	s.mux.HandleFunc("POST /itsm/tickets/update", s.updateTicket)
 	s.mux.HandleFunc("POST /mail/messages", s.create("mail", "MSG"))
 	s.mux.HandleFunc("POST /directory/users", s.createAccount)
 	s.mux.HandleFunc("POST /directory/disable", s.setStatus("directory", "email", "disabled", nil))
@@ -217,6 +218,41 @@ func (s *Server) create(svcName, prefix string) http.HandlerFunc {
 		s.save()
 		jsonOut(w, 201, rec)
 	}
+}
+
+// updateTicket changes fields of an existing ticket (convergent: the same
+// values twice leave the same record). The ticket keeps the reference it
+// was created with; last_action_ref carries the update's reference.
+func (s *Server) updateTicket(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	ref := r.Header.Get("X-Client-Ref")
+	id, _ := body["ticket_id"].(string)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	svc := s.services["itsm"]
+	rec, ok := svc.Records[id]
+	if !ok {
+		jsonOut(w, 404, Record{"error": "no such ticket", "ticket_id": id})
+		return
+	}
+	if want, _ := body["employee_id"].(string); want != "" && rec["employee_id"] != want {
+		jsonOut(w, 409, Record{"error": "ticket belongs to another employee", "ticket_id": id})
+		return
+	}
+	if svc.Lie {
+		jsonOut(w, 200, Record{"id": id, "status": rec["status"]})
+		return
+	}
+	for k, v := range body {
+		if k != "ticket_id" {
+			rec[k] = v
+		}
+	}
+	rec["last_action_ref"] = ref
+	rec["updated"] = time.Now().UTC()
+	s.save()
+	jsonOut(w, 200, rec)
 }
 
 // createAccount creates a directory account keyed by its email (the UPN).

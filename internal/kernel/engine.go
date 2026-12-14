@@ -57,7 +57,10 @@ func (a *App) ReconcilePending() {
 	}
 }
 
+// stepDef resolves a step id, including an instance "<id>@<value>" of a
+// triggered step (the definition comes back carrying the instance id).
 func (a *App) stepDef(caseID, stepID string) (StepDef, bool) {
+	base, _, instance := strings.Cut(stepID, "@")
 	c, ok := a.Case(caseID)
 	if !ok {
 		return StepDef{}, false
@@ -67,7 +70,10 @@ func (a *App) stepDef(caseID, stepID string) (StepDef, bool) {
 		return StepDef{}, false
 	}
 	for _, s := range p.Manifest.Steps {
-		if s.ID == stepID {
+		if s.ID == base {
+			if instance {
+				s.ID = stepID
+			}
 			return s, true
 		}
 	}
@@ -89,7 +95,7 @@ func (a *App) Evaluate(caseID string) {
 	}
 	for _, def := range p.Manifest.Steps {
 		st := c.Steps[def.ID]
-		if st == nil || st.Status != core.StepPending {
+		if st == nil || st.Status != core.StepPending || def.Trigger != "" {
 			continue
 		}
 		// Steps dated from the joining day get a timer as soon as the case
@@ -906,7 +912,7 @@ func (a *App) maybeCloseCase(caseID string) {
 		return
 	}
 	for _, s := range p.Manifest.Steps {
-		if s.ID == "close" {
+		if s.ID == "close" || s.Trigger != "" {
 			continue
 		}
 		st := c.Steps[s.ID]

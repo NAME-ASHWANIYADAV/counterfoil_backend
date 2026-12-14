@@ -119,8 +119,25 @@
    }
   },
   {
-   "id": "close",
+   "id": "ticket_update",
    "n": 9,
+   "title": "Laptop ticket updated when the date of joining changes",
+   "kind": "effect",
+   "auto": true,
+   "trigger": "joiner.doj_changed",
+   "depends_on": ["it_ticket"],
+   "effect": {
+    "action": "itsm.ticket.update",
+    "target": "itsm",
+    "read_back": {"strategy": "attributed", "collection": "itsm/tickets"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "reversible"
+   }
+  },
+  {
+   "id": "close",
+   "n": 10,
    "title": "Case closed with its closure statement",
    "kind": "rule",
    "impl": "close_case",

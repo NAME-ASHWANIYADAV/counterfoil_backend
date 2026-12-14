@@ -216,6 +216,12 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["type"] = "asset_return"
 		args["asset"] = asset
 		args["due"] = c.BoundLWD
+	case "itsm.ticket.update":
+		args["ticket_id"] = factStr(c, "ticket_update_ticket")
+		args["due"] = factStr(c, "joining_date")
+		if c.Facts["urgent"] == true {
+			args["priority"] = "urgent"
+		}
 	case "directory.disable", "directory.account.enable":
 		args["email"] = emp.Email
 	case "directory.account.create":

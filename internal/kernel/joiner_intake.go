@@ -113,8 +113,92 @@ func (a *App) applyJoinerEvent(ev joinerEvent) bool {
 	}
 }
 
-// applyJoinerChange is extended by later tasks; for now nothing applies.
-func (a *App) applyJoinerChange(ev joinerEvent) bool { return false }
+// applyJoinerChange applies a change to an open joiner case. An event type
+// with no handler yet stays queued, unapplied.
+func (a *App) applyJoinerChange(ev joinerEvent) bool {
+	switch ev.Type {
+	case intake.JoinerDOJChanged:
+		return a.applyDOJChange(ev)
+	}
+	return false
+}
+
+// applyDOJChange (A1): the case takes the new DOJ, its dated steps are
+// re-planned, an existing laptop ticket gets an update intent on the same
+// ticket (never a second ticket), and a DOJ within the urgent window is
+// flagged; whatever is already due then runs at once.
+func (a *App) applyDOJChange(ev joinerEvent) bool {
+	c, ok := a.Case(ev.CaseID)
+	if !ok {
+		a.markApplied(ev, "no case for this joiner")
+		return true
+	}
+	newDOJ, _ := ev.Data["new"].(string)
+	nd, err := parseDate(newDOJ)
+	if err != nil || c.Status != core.CaseOpen || newDOJ == factStr(c, "joining_date") {
+		a.markApplied(ev, "nothing to change")
+		return true
+	}
+	today := a.today()
+	facts := map[string]any{"joining_date": newDOJ, "previous_joining_date": factStr(c, "joining_date"),
+		"late_joiner": nd.Before(today), "urgent": false}
+	urgent := !nd.Before(today) && a.calendar.WorkingDaysBetween(today, nd) <= a.joiners.UrgentWithin
+	if urgent {
+		facts["urgent"] = true
+	}
+	workday, why := a.calendar.IsWorkingDay(nd)
+	if !workday {
+		facts["doj_non_working"] = why
+	} else {
+		facts["doj_non_working"] = ""
+	}
+	ticket := a.committedRef(c.ID, "it_ticket")
+	if ticket != "" {
+		facts["ticket_update_ticket"] = ticket
+	}
+	if err := a.emit(core.Receipt{
+		CaseID: c.ID, Action: "case.updated", ActorType: "system", ActorID: "intake",
+		Data: map[string]any{"facts": facts, "hris_key": ev.Key, "note": "date of joining changed in the HRIS"},
+	}); err != nil {
+		return false
+	}
+	if urgent {
+		_ = a.emit(core.Receipt{CaseID: c.ID, Action: "joiner.urgent", ActorType: "system", ActorID: "intake",
+			Data: map[string]any{"joining_date": newDOJ, "within_working_days": a.joiners.UrgentWithin,
+				"note": "new date of joining is close: due steps run at once"}})
+	}
+	if !workday {
+		it := core.InDoubtItem{
+			ID: fmt.Sprintf("ID-%04d", a.next("indoubt")), CaseID: c.ID, OwnerRole: "hrops", Open: true,
+			Created: time.Now().UTC(),
+			Reason: fmt.Sprintf("new date of joining %s is not a working day in the %s calendar (%s): confirm the date with HR",
+				newDOJ, a.calendar.Name, why),
+		}
+		_ = a.emit(core.Receipt{CaseID: c.ID, Action: "indoubt.opened", ActorType: "system", ActorID: "intake",
+			Data: map[string]any{"item": it, "reason": it.Reason}})
+	}
+	// The same ticket, updated: one instance per new DOJ.
+	if ticket != "" {
+		if def, ok := a.stepDef(c.ID, "ticket_update@"+newDOJ); ok && def.Effect != nil {
+			cc, _ := a.Case(c.ID)
+			a.setStep(c.ID, def.ID, core.StepRunning, "agent:dispatcher", false, "", "date of joining changed to "+newDOJ)
+			a.runEffect(cc, def)
+		}
+	}
+	a.markApplied(ev, "date of joining changed to "+newDOJ)
+	a.Evaluate(c.ID) // re-plans the dated steps' timers from the new DOJ
+	return true
+}
+
+// committedRef is the target's id for a step's committed effect, or "".
+func (a *App) committedRef(caseID, stepID string) string {
+	for _, in := range a.ledger.All() {
+		if in.CaseID == caseID && in.StepID == stepID && in.State == core.IntentCommitted && in.ExternalRef != "" {
+			return in.ExternalRef
+		}
+	}
+	return ""
+}
 
 func stepTimerID(caseID, stepID string) string { return "TMR-" + caseID + "-" + stepID }
 

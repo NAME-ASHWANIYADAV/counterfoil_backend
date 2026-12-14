@@ -24,7 +24,7 @@
 - Never claim "exactly once", "guaranteed", "tamper-proof", "first" or "only".
 - All people and data are synthetic. Mail goes only to the team's allowlisted addresses.
 - Work on branch `round2`, with one commit per task. Nothing is pushed without the team's approval.
-- Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Commit messages carry no co-author trailer; Ashwani Yadav is the only author.
 - After every task, `go vet ./...` and `go test ./...` must pass.
 - Engineering bar: this is a production integration, not a prototype.
   - Every behaviour is written test-first.

@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"counterfoil/internal/adapters"
 	"counterfoil/internal/adapters/adaptertest"
 	"counterfoil/internal/core"
 )
@@ -271,4 +273,124 @@ func TestUnboundActionRefused(t *testing.T) {
 	def, _ := a.stepDef(c.ID, "asset_ticket")
 	a.runEffect(c, def)
 	assertRefused(t, a, f, c.ID, "no adapter bound for itsm.ticket.create")
+}
+
+// fakeExitApp builds an app whose itsm family goes to f, opens an exits
+// case and returns its asset_ticket step.
+func fakeExitApp(t *testing.T, f *adaptertest.Fake, caseID string) (*App, *core.Case, StepDef) {
+	t.Helper()
+	a := newFakeApp(t, fakeRegistry(t, f, "itsm"), t.TempDir())
+	c := openTestCase(t, a, caseID, "exits", exitEmp)
+	def, ok := a.stepDef(c.ID, "asset_ticket")
+	if !ok {
+		t.Fatal("no asset_ticket step")
+	}
+	return a, c, def
+}
+
+func TestFindBeforeSendSkipsSend(t *testing.T) {
+	f := newFake(exitsFields, nil)
+	a, c, def := fakeExitApp(t, f, "EXIT-L1")
+	spec, _ := f.Spec.Spec("itsm.ticket.create")
+	key := core.IntentKey(c.ID, def.ID, def.Effect.Action, spec.IdentityArgs(a.effectArgs(c, def)))
+	f.Records[core.Short(key)] = adapters.Record{"ref": core.Short(key), "id": "fake-existing"}
+
+	a.runEffect(c, def)
+
+	if f.SendCount != 0 {
+		t.Fatalf("SendCount = %d, want 0", f.SendCount)
+	}
+	in := onlyIntent(t, a)
+	if in.State != core.IntentCommitted || in.ExternalRef != "fake-existing" {
+		t.Fatalf("intent = %s ref %q, want COMMITTED fake-existing (note: %s)", in.State, in.ExternalRef, in.Note)
+	}
+	if n := receiptCount(t, a, "effect.found_existing"); n != 1 {
+		t.Fatalf("effect.found_existing receipts = %d, want 1", n)
+	}
+	if n := receiptCount(t, a, "effect.dispatched"); n != 0 {
+		t.Fatalf("effect.dispatched receipts = %d, want 0", n)
+	}
+	if st := mustCase(t, a, c.ID).Steps["asset_ticket"]; st.Status != core.StepDone {
+		t.Fatalf("step status = %s, want done", st.Status)
+	}
+}
+
+func TestRestartDoesNotDuplicate(t *testing.T) {
+	f := newFake(exitsFields, nil)
+	a, c, def := fakeExitApp(t, f, "EXIT-L2")
+	a.runEffect(c, def)
+	if f.SendCount != 1 {
+		t.Fatalf("first run SendCount = %d, want 1", f.SendCount)
+	}
+
+	// The disk is wiped: a new app over a fresh data dir, same target.
+	b := newFakeApp(t, fakeRegistry(t, f, "itsm"), t.TempDir())
+	c2 := openTestCase(t, b, "EXIT-L2", "exits", exitEmp)
+	def2, _ := b.stepDef(c2.ID, "asset_ticket")
+	b.runEffect(c2, def2)
+
+	if f.SendCount != 1 {
+		t.Fatalf("SendCount after restart = %d, want 1", f.SendCount)
+	}
+	if in := onlyIntent(t, b); in.State != core.IntentCommitted {
+		t.Fatalf("intent after restart = %s, want COMMITTED (note: %s)", in.State, in.Note)
+	}
+}
+
+func TestLagThenApplied(t *testing.T) {
+	f := newFake(exitsFields, nil)
+	spec := f.Spec.Actions["itsm.ticket.create"]
+	spec.LagSeconds = 2
+	f.Spec.Actions["itsm.ticket.create"] = spec
+	f.LagCalls = 2
+	a, c, def := fakeExitApp(t, f, "EXIT-L3")
+
+	a.runEffect(c, def)
+
+	in := onlyIntent(t, a)
+	if in.State != core.IntentCommitted {
+		t.Fatalf("intent = %s, want COMMITTED (note: %s)", in.State, in.Note)
+	}
+	if open := a.InDoubt(true); len(open) != 0 {
+		t.Fatalf("want no in-doubt items, got %d", len(open))
+	}
+}
+
+func TestLagExpiredInDoubt(t *testing.T) {
+	f := newFake(exitsFields, nil)
+	spec := f.Spec.Actions["itsm.ticket.create"]
+	spec.LagSeconds = 1
+	f.Spec.Actions["itsm.ticket.create"] = spec
+	f.Lie = true
+	a, c, def := fakeExitApp(t, f, "EXIT-L4")
+
+	start := time.Now()
+	a.runEffect(c, def)
+	elapsed := time.Since(start)
+
+	in := onlyIntent(t, a)
+	if in.State != core.IntentInDoubt {
+		t.Fatalf("intent = %s, want IN_DOUBT (note: %s)", in.State, in.Note)
+	}
+	if elapsed < time.Second {
+		t.Fatalf("concluded after %v, want at least the 1 s lag window", elapsed)
+	}
+}
+
+func TestIdentityFieldsReuseIntent(t *testing.T) {
+	// The exits step sends the ticket kind as "type".
+	f := newFake(exitsFields, []string{"employee_id", "type"})
+	a, c, def := fakeExitApp(t, f, "EXIT-L5")
+
+	c.BoundLWD = "2026-12-01"
+	a.runEffect(c, def)
+	c.BoundLWD = "2026-12-15"
+	a.runEffect(c, def)
+
+	if n := len(a.ledger.All()); n != 1 {
+		t.Fatalf("ledger keys = %d, want 1", n)
+	}
+	if f.SendCount != 1 {
+		t.Fatalf("SendCount = %d, want 1", f.SendCount)
+	}
 }

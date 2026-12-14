@@ -113,6 +113,39 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 			return
 		}
 	}
+	// Find before send: a record already carrying our reference means an
+	// earlier send landed (for example before the data disk was lost), so
+	// nothing is sent again.
+	fctx, fcancel := a.opCtx()
+	rec, found, findErr := ad.Find(fctx, in)
+	fcancel()
+	switch {
+	case findErr != nil && !e.RetrySafe:
+		st, _ := a.ledger.Transition(key, func(x *core.Intent) {
+			x.State = core.IntentInDoubt
+			x.Note = "could not look for an existing record before sending, and this effect is not retry-safe: " + findErr.Error()
+		})
+		a.settleOutcome(c.ID, def, dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note})
+		return
+	case findErr == nil && found:
+		const note = "found a record carrying our reference; nothing was sent"
+		extRef := str(rec, "id")
+		st, _ := a.ledger.Transition(key, func(x *core.Intent) {
+			x.State = core.IntentCommitted
+			x.ExternalRef = extRef
+			x.Evidence = spec.Evidence
+			x.Note = note
+		})
+		_ = a.emit(core.Receipt{
+			CaseID: c.ID, StepID: def.ID, Action: "effect.found_existing", ActorType: "agent",
+			ActorID: "dispatcher", Evidence: spec.Evidence,
+			Data: map[string]any{"action": e.Action, "adapter": ad.Name(),
+				"intent_key": core.Short(key), "external_ref": extRef, "note": note},
+		})
+		a.settleOutcome(c.ID, def, dispatchOutcome{intent: st, verdict: "done", evidence: spec.Evidence, note: note})
+		return
+	}
+
 	_ = a.emit(core.Receipt{
 		CaseID: c.ID, StepID: def.ID, Action: "effect.dispatched", ActorType: "agent",
 		ActorID: "dispatcher",
@@ -288,8 +321,9 @@ func (a *App) sendAndReadBack(in core.Intent, def StepDef, firstSend bool) dispa
 		}
 	}
 
-	// Read-back: the target's own record, by our reference.
-	verdict, evidence, extRef, note := a.readBack(in, def)
+	// Read-back: the target's own record, by our reference, allowing for
+	// the target's declared lag.
+	verdict, evidence, extRef, note := a.readBackWithLag(in, def)
 
 	switch {
 	case verdict == "applied":
@@ -365,6 +399,38 @@ func (a *App) readBack(in core.Intent, def StepDef) (verdict, evidence, extRef, 
 		return adapters.StateUnknown, "", "", err.Error()
 	}
 	return v.State, v.Evidence, v.ExternalRef, v.Note
+}
+
+// Backoff for re-reads inside a target's lag window.
+const (
+	lagFirstWait = 250 * time.Millisecond
+	lagMaxWait   = 4 * time.Second
+)
+
+// readBackWithLag reads back once and, when nothing is found and the
+// contract declares a lag, re-reads with a doubling backoff until the lag
+// window has passed. Only then does "not applied" stand.
+func (a *App) readBackWithLag(in core.Intent, def StepDef) (verdict, evidence, extRef, note string) {
+	verdict, evidence, extRef, note = a.readBack(in, def)
+	if verdict != adapters.StateNotApplied {
+		return
+	}
+	_, spec, err := a.adapters.Resolve(in.Action)
+	if err != nil || spec.LagSeconds <= 0 {
+		return
+	}
+	deadline := time.Now().Add(time.Duration(spec.LagSeconds) * time.Second)
+	wait := lagFirstWait
+	for verdict == adapters.StateNotApplied {
+		left := time.Until(deadline)
+		if left <= 0 {
+			break
+		}
+		time.Sleep(min(wait, left))
+		verdict, evidence, extRef, note = a.readBack(in, def)
+		wait = min(2*wait, lagMaxWait)
+	}
+	return
 }
 
 // settleOutcome turns a dispatch outcome into receipts and step state.

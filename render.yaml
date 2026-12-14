@@ -12,3 +12,5 @@ services:
     envVars:
       - key: CFOIL_AI_API_KEY
         sync: false # paste the Gemini key in the dashboard; never in the repo
+      - key: CFOIL_TRUSTED_PROXY
+        value: "1" # behind Render's proxy: rate limits key on its X-Forwarded-For entry

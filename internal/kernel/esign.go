@@ -58,6 +58,12 @@ func verifyConnect(key string, body []byte, h http.Header) bool {
 	return false
 }
 
+// ConnectVerified reports whether a webhook body carries a valid Connect
+// HMAC under the configured key. It reads nothing in the body.
+func (a *App) ConnectVerified(body []byte, h http.Header) bool {
+	return verifyConnect(a.connectKey(), body, h)
+}
+
 // connectMsg is the part of a Connect message we read.
 type connectMsg struct {
 	Event string `json:"event"`

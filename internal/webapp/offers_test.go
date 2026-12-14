@@ -12,11 +12,12 @@ import (
 	"counterfoil/internal/adapters"
 	"counterfoil/internal/adapters/adaptertest"
 	"counterfoil/internal/kernel"
+	"counterfoil/internal/mocksrv"
 )
 
 // newOfferServer is a server whose esign family goes to a fake, with the
 // offers package active and one offer drafted by HR Ops.
-func newOfferServer(t *testing.T) (*Server, *kernel.App, string) {
+func newOfferServer(t *testing.T, opts ...func(*kernel.Config)) (*Server, *kernel.App, string) {
 	t.Helper()
 	f := adaptertest.New("esignfake", "esign.envelope.create")
 	spec := f.Spec.Actions["esign.envelope.create"]
@@ -27,13 +28,17 @@ func newOfferServer(t *testing.T) (*Server, *kernel.App, string) {
 		t.Fatal(err)
 	}
 	root := filepath.Join("..", "..")
-	app, err := kernel.New(kernel.Config{
+	cfg := kernel.Config{
 		DataDir: t.TempDir(), SignerURL: "http://127.0.0.1:1",
 		ExtDir:     filepath.Join(root, "extensions"),
 		PolicyPath: filepath.Join(root, "policy", "reserved.json"),
 		RulesPath:  filepath.Join(root, "rules", "rulepack.json"), UsersPath: filepath.Join(root, "rules", "users.json"),
 		EmployeesPath: filepath.Join(root, "rules", "employees.json"), DispatchTimeout: 2 * time.Second, Registry: reg,
-	})
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	app, err := kernel.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,34 +113,115 @@ func TestDocuSignHookNeedsHMACNotSession(t *testing.T) {
 	}
 }
 
-// /hooks/docusign is rate limited per source address before anything is
-// verified, and the limiter's memory stays bounded however many
-// addresses call.
-func TestDocuSignHookRateLimited(t *testing.T) {
-	s, _, _ := newOfferServer(t)
-	post := func(ip string) int {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest("POST", "/hooks/docusign", strings.NewReader(`{}`))
-		req.RemoteAddr = ip + ":40000"
-		s.Handler().ServeHTTP(rec, req)
-		return rec.Code
+const hookTestKey = "webapp-test-connect-key" // a test value, not a secret
+
+func hookPost(s *Server, remote, xff string, body []byte, sign bool) int {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/hooks/docusign", strings.NewReader(string(body)))
+	req.RemoteAddr = remote
+	if xff != "" {
+		req.Header.Set("X-Forwarded-For", xff)
 	}
+	if sign {
+		req.Header.Set("X-DocuSign-Signature-1", mocksrv.ConnectSignature(hookTestKey, body))
+	}
+	s.Handler().ServeHTTP(rec, req)
+	return rec.Code
+}
+
+func withHookKey(c *kernel.Config) { c.ConnectHMAC = hookTestKey }
+
+// /hooks/docusign checks the Connect HMAC first; only requests that fail
+// it count against their source's limit, so forged traffic from an
+// address cannot starve signed DocuSign webhooks from the same address.
+func TestDocuSignHookLimitsOnlyFailedHMAC(t *testing.T) {
+	s, _, _ := newOfferServer(t, withHookKey)
+	body := []byte(`{"data":{"envelopeId":"x"}}`)
 	limited := 0
 	for i := 0; i < hookPerMinute+20; i++ {
-		if post("203.0.113.7") == http.StatusTooManyRequests {
+		if hookPost(s, "203.0.113.7:40000", "", body, false) == http.StatusTooManyRequests {
 			limited++
 		}
 	}
 	if limited != 20 {
-		t.Fatalf("limited %d posts, want 20", limited)
+		t.Fatalf("limited %d forged posts, want 20", limited)
 	}
-	if code := post("203.0.113.8"); code != http.StatusUnauthorized {
+	for i := 0; i < 5; i++ {
+		if code := hookPost(s, "203.0.113.7:40000", "", body, true); code != http.StatusOK {
+			t.Fatalf("signed webhook from a limited address = %d, want 200", code)
+		}
+	}
+	if code := hookPost(s, "203.0.113.8:40000", "", body, false); code != http.StatusUnauthorized {
 		t.Fatalf("another address = %d, want 401 (not limited)", code)
 	}
-	for i := 0; i < 3*hookMaxSources; i++ {
-		post(fmt.Sprintf("198.51.%d.%d", i/250, i%250))
+}
+
+// IPv6 sources are grouped by /64: one host can hold a whole /64, so
+// rotating the low bits buys no fresh budget.
+func TestDocuSignHookGroupsIPv6By64(t *testing.T) {
+	s, _, _ := newOfferServer(t, withHookKey)
+	limited := 0
+	for i := 0; i < hookPerMinute+10; i++ {
+		if hookPost(s, fmt.Sprintf("[2001:db8:1:2::%x]:443", i+1), "", []byte(`{}`), false) == http.StatusTooManyRequests {
+			limited++
+		}
+	}
+	if limited != 10 {
+		t.Fatalf("limited %d posts across one /64, want 10", limited)
+	}
+	if code := hookPost(s, "[2001:db8:1:3::1]:443", "", []byte(`{}`), false); code != http.StatusUnauthorized {
+		t.Fatalf("another /64 = %d, want 401", code)
+	}
+}
+
+// When the limiter is full, a new source is refused rather than evicting
+// a source still inside its window (which would reset that source's count).
+func TestDocuSignHookFullLimiterRefusesNewSources(t *testing.T) {
+	s, _, _ := newOfferServer(t, withHookKey)
+	for i := 0; i < hookPerMinute; i++ {
+		hookPost(s, "203.0.113.9:1", "", []byte(`{}`), false)
+	}
+	for i := 0; i < hookMaxSources; i++ {
+		hookPost(s, fmt.Sprintf("198.51.%d.%d:1", i/250, i%250), "", []byte(`{}`), false)
 	}
 	if n := s.hookLimiter.size(); n > hookMaxSources {
-		t.Fatalf("limiter holds %d addresses, cap %d", n, hookMaxSources)
+		t.Fatalf("limiter holds %d sources, cap %d", n, hookMaxSources)
+	}
+	if code := hookPost(s, "203.0.113.9:1", "", []byte(`{}`), false); code != http.StatusTooManyRequests {
+		t.Fatalf("a source at its limit = %d after the map filled, want 429 (it was evicted)", code)
+	}
+	if code := hookPost(s, "192.0.2.200:1", "", []byte(`{}`), false); code != http.StatusTooManyRequests {
+		t.Fatalf("a new source with the limiter full = %d, want 429", code)
+	}
+	if code := hookPost(s, "192.0.2.200:1", "", []byte(`{"data":{"envelopeId":"x"}}`), true); code != http.StatusOK {
+		t.Fatalf("a signed webhook with the limiter full = %d, want 200", code)
+	}
+}
+
+// X-Forwarded-For names the client only behind a trusted proxy
+// (CFOIL_TRUSTED_PROXY, set on Render); otherwise the socket address does,
+// and a forged header buys no fresh budget.
+func TestDocuSignHookClientAddress(t *testing.T) {
+	t.Setenv("CFOIL_TRUSTED_PROXY", "")
+	s, _, _ := newOfferServer(t, withHookKey)
+	for i := 0; i < hookPerMinute; i++ {
+		hookPost(s, "10.0.0.1:1", fmt.Sprintf("198.51.100.%d", i%250), []byte(`{}`), false)
+	}
+	if code := hookPost(s, "10.0.0.1:1", "198.51.100.251", []byte(`{}`), false); code != http.StatusTooManyRequests {
+		t.Fatalf("without a trusted proxy X-Forwarded-For was honoured: %d", code)
+	}
+	t.Setenv("CFOIL_TRUSTED_PROXY", "1")
+	s2, _, _ := newOfferServer(t, withHookKey)
+	for i := 0; i < hookPerMinute; i++ {
+		hookPost(s2, "10.0.0.1:1", "203.0.113.50", []byte(`{}`), false)
+	}
+	if code := hookPost(s2, "10.0.0.1:1", "203.0.113.50", []byte(`{}`), false); code != http.StatusTooManyRequests {
+		t.Fatalf("the forwarded client was not limited: %d", code)
+	}
+	if code := hookPost(s2, "10.0.0.1:1", "203.0.113.51", []byte(`{}`), false); code != http.StatusUnauthorized {
+		t.Fatalf("another forwarded client behind the same proxy = %d, want 401", code)
+	}
+	if code := hookPost(s2, "10.0.0.1:1", "6.6.6.6, 203.0.113.50", []byte(`{}`), false); code != http.StatusTooManyRequests {
+		t.Fatalf("a client-supplied leftmost entry was trusted over the proxy's: %d", code)
 	}
 }

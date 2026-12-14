@@ -116,15 +116,16 @@ func (s *Server) offerDocument(w http.ResponseWriter, r *http.Request) {
 
 // docusignHook receives DocuSign Connect webhooks. It takes no session and
 // names no role: the sender is a system, authenticated only by the
-// Connect HMAC, which the kernel checks before reading anything. What a
-// verified message says is only a hint to read the envelope back.
+// Connect HMAC, which is checked before anything is read. What a verified
+// message says is only a hint to read the envelope back. Only requests
+// that fail the HMAC count against their source's rate limit.
 func (s *Server) docusignHook(w http.ResponseWriter, r *http.Request) {
-	if !s.limitHook(w, r) {
-		return
-	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		http.Error(w, "unreadable body", http.StatusBadRequest)
+		return
+	}
+	if !s.app.ConnectVerified(body, r.Header) && !s.limitHook(w, r) {
 		return
 	}
 	code, msg := s.app.ESignHook(body, r.Header)

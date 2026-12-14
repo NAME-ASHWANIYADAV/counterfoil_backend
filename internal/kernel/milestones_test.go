@@ -1,12 +1,16 @@
 package kernel
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -301,4 +305,156 @@ func writeTemp(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// mailbox creates a directory account in the mock, enabled or not.
+func (e *msEnv) mailbox(t *testing.T, email string, enabled bool) {
+	t.Helper()
+	b, _ := json.Marshal(map[string]any{"email": email, "name": "x", "employee_id": "x", "enabled": enabled})
+	resp, err := http.Post(e.srv.URL+"/directory/users", "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 201 {
+		t.Fatalf("mailbox %s: HTTP %d", email, resp.StatusCode)
+	}
+}
+
+// withMailboxes gives every listed person an enabled mailbox.
+func (e *msEnv) withMailboxes(t *testing.T) *msEnv {
+	t.Helper()
+	for _, a := range e.roster.recs {
+		e.mailbox(t, a.WorkEmail, true)
+	}
+	return e
+}
+
+func skipReason(run MilestoneRun, caseID string) string {
+	for _, s := range run.Skipped {
+		if s.CaseID == caseID {
+			return s.Reason
+		}
+	}
+	return ""
+}
+
+func hasID(ids []string, id string) bool {
+	for _, x := range ids {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+// C2: the person left between the scan and the send. Status is read again
+// at send time; nothing is sent, and the skip is receipted.
+func TestC2LeftBeforeSendSkipped(t *testing.T) {
+	stays := person(t, "90020", "Gita Stays", "1990-12-16", "")
+	leaves := person(t, "90021", "Hari Leaves", "1991-12-16", "")
+	gone := person(t, "90022", "Ira Gone", "1992-12-16", "")
+	gone.DateOfExit = mustDay(t, "2026-12-15")
+	roster := newFakeRoster(stays, leaves, gone)
+	e := newMilestoneApp(t, roster, "2026-12-16", "09:30").withMailboxes(t)
+	left := leaves
+	left.Status = "Inactive"
+	roster.atSend["90021"] = left
+	run, err := e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasID(run.Eligible, "MS-90020-birthday-2026") || hasID(run.Eligible, "MS-90021-birthday-2026") || hasID(run.Eligible, "MS-90022-birthday-2026") {
+		t.Fatalf("eligible = %v", run.Eligible)
+	}
+	if r := skipReason(run, "MS-90021-birthday-2026"); !strings.Contains(r, "not active") {
+		t.Fatalf("leaver skip reason %q", r)
+	}
+	if r := skipReason(run, "MS-90022-birthday-2026"); !strings.Contains(r, "separated") {
+		t.Fatalf("separated skip reason %q", r)
+	}
+	if n := len(receiptsOfAction(e.a, "milestone.skipped")); n != 2 {
+		t.Fatalf("skip receipts = %d, want 2", n)
+	}
+}
+
+// C3: an opt-out is per event type: a person who opted out of birthday
+// greetings still gets the work anniversary.
+func TestC3OptOutPerEventType(t *testing.T) {
+	p := person(t, "90030", "Jai Private", "1990-12-16", "2020-12-16")
+	e := newMilestoneApp(t, newFakeRoster(p), "2026-12-16", "09:30").withMailboxes(t)
+	if err := e.a.SetMilestoneOptOut("sunita", "90030", "birthday", true); err == nil {
+		t.Fatal("the Admin desk set an opt-out")
+	}
+	if err := e.a.SetMilestoneOptOut("dev", "90030", "birthday", true); err != nil {
+		t.Fatal(err)
+	}
+	run, err := e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := skipReason(run, "MS-90030-birthday-2026"); !strings.Contains(r, "opted out") {
+		t.Fatalf("birthday skip reason %q", r)
+	}
+	if !hasID(run.Eligible, "MS-90030-work_anniversary-2026") {
+		t.Fatalf("eligible = %v, want the anniversary", run.Eligible)
+	}
+}
+
+// C10: the mailbox is checked before sending: none yet, or disabled, is
+// a skip; an enabled one is eligible.
+func TestC10MailboxMissingOrDisabledSkipped(t *testing.T) {
+	ok := person(t, "90040", "Kiran Ready", "1990-12-16", "")
+	none := person(t, "90041", "Lata New", "1990-12-16", "")
+	off := person(t, "90042", "Mohan Off", "1990-12-16", "")
+	e := newMilestoneApp(t, newFakeRoster(ok, none, off), "2026-12-16", "09:30")
+	e.mailbox(t, ok.WorkEmail, true)
+	e.mailbox(t, off.WorkEmail, false)
+	run, err := e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(run.Eligible) != "[MS-90040-birthday-2026]" {
+		t.Fatalf("eligible = %v", run.Eligible)
+	}
+	if r := skipReason(run, "MS-90041-birthday-2026"); !strings.Contains(r, "no mailbox") {
+		t.Fatalf("no-mailbox reason %q", r)
+	}
+	if r := skipReason(run, "MS-90042-birthday-2026"); !strings.Contains(r, "disabled") {
+		t.Fatalf("disabled reason %q", r)
+	}
+}
+
+// C12: a person on notice is still an employee: greeted by default; the
+// rules can turn that off. A contract type outside the rules is skipped.
+func TestC12OnNoticeSentByDefault(t *testing.T) {
+	notice := person(t, "90050", "Nina Notice", "1990-12-16", "")
+	notice.IsOnNotice = true
+	notice.DateOfExit = mustDay(t, "2027-01-15")
+	vendor := person(t, "90051", "Omar Vendor", "1990-12-16", "")
+	vendor.ContractType = "Third Party"
+	e := newMilestoneApp(t, newFakeRoster(notice, vendor), "2026-12-16", "09:30").withMailboxes(t)
+	run, err := e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(run.Eligible) != "[MS-90050-birthday-2026]" {
+		t.Fatalf("eligible = %v, want the person on notice", run.Eligible)
+	}
+	if r := skipReason(run, "MS-90051-birthday-2026"); !strings.Contains(r, "contract type") {
+		t.Fatalf("contract type reason %q", r)
+	}
+	e.clock.set(t, "2026-12-17", "09:30")
+	later := person(t, "90052", "Pia Notice", "1990-12-17", "")
+	later.IsOnNotice = true
+	e.roster.recs[later.ID] = later
+	e.mailbox(t, later.WorkEmail, true)
+	e.a.milestones.OnNotice = "skip"
+	run, err = e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := skipReason(run, "MS-90052-birthday-2026"); len(run.Eligible) != 0 || !strings.Contains(r, "on notice") {
+		t.Fatalf("on_notice skip: eligible %v, reason %q", run.Eligible, r)
+	}
 }

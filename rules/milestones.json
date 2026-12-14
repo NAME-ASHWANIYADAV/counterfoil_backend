@@ -1,10 +1,12 @@
 {
   "format": "counterfoil.milestones/v1",
-  "note": "Journey C. The daily scan runs at run_at (IST) over Active employees; a scan missed at that time still runs until catch_up_until the same day, and after that the day is skipped with a receipt. Each event names its offset (days after the day itself; negative is before), its audience (employee or manager) and its channels (mail, digest). HR changes these rules here, not in code.",
+  "note": "Journey C. The daily scan runs at run_at (IST) over Active employees; a scan missed at that time still runs until catch_up_until the same day, and after that the day is skipped with a receipt. Each event names its offset (days after the day itself; negative is before), its audience (employee or manager) and its channels (mail, digest). Eligibility is checked again at send time: Active in the HRIS, no exit date passed, an eligible contract type, no opt-out for the event type, and an enabled mailbox. People on notice are still employees and are greeted unless on_notice is skip. HR changes these rules here, not in code.",
   "run_at": "09:00",
   "catch_up_until": "23:59",
   "feb29_in_common_years": "feb28",
   "service_years_from": "doj",
+  "eligible_contract_types": ["Employee", "Consultant", "Trainee - Academic", "Trainee - Others"],
+  "on_notice": "send",
   "events": [
     {"type": "birthday", "offset_days": 0, "audience": "employee", "channels": ["mail", "digest"]},
     {"type": "work_anniversary", "offset_days": 0, "audience": "employee", "channels": ["mail", "digest"], "milestone_years": [1, 3, 5, 10, 15]}

@@ -136,6 +136,8 @@ type App struct {
 	roster     HRISRoster        // the whole HRIS roster; nil when the HRIS source cannot list it
 	msMu       sync.Mutex        // one milestone run at a time
 	msDays     map[string]*msDay // run state by date (rebuilt from milestone receipts)
+	msKeys     map[string]string // MS ids already handled: sent or skipped (rebuilt)
+	msOptOut   map[string]bool   // "<associate id>|<event type>" opted out (rebuilt)
 }
 
 type ChatMsg struct {
@@ -206,7 +208,7 @@ func New(cfg Config) (*App, error) {
 		hrisSeen: map[string]bool{}, timers: map[string]*Timer{},
 		acked: map[string]bool{}, hrisApplied: map[string]bool{},
 		esignSeen: map[string]bool{}, esignRead: map[string]time.Time{},
-		msDays: map[string]*msDay{},
+		msDays: map[string]*msDay{}, msKeys: map[string]string{}, msOptOut: map[string]bool{},
 	}
 	a.docs = DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
 	a.signed = DocStore{Dir: filepath.Join(cfg.DataDir, "documents", "signed"), Ext: ".pdf"}
@@ -616,7 +618,8 @@ func (a *App) apply(r core.Receipt) {
 	case "canary.run":
 		id := str(d, "id")
 		a.canary[id] = d
-	case "milestone.run.started", "milestone.run.completed", "milestone.day.closed":
+	case "milestone.run.started", "milestone.run.completed", "milestone.run.deferred", "milestone.day.closed",
+		"milestone.skipped", "milestone.optout.set":
 		a.applyMilestone(r)
 	case "model.call":
 		a.modelCalls++

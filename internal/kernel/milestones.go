@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"counterfoil/internal/core"
@@ -31,8 +32,13 @@ type MilestoneRules struct {
 	// ServiceYearsFrom is the date service years count from (C5): "doj"
 	// (Date Of Joining, the default) or "group_doj" (TBO Group Date of
 	// Joining, the Date Of Joining when that is blank).
-	ServiceYearsFrom string      `json:"service_years_from"`
-	Events           []EventRule `json:"events"`
+	ServiceYearsFrom string `json:"service_years_from"`
+	// EligibleContractTypes lists the contract types greeted; empty means
+	// every type.
+	EligibleContractTypes []string `json:"eligible_contract_types"`
+	// OnNotice is "send" (the default: still an employee, C12) or "skip".
+	OnNotice string      `json:"on_notice"`
+	Events   []EventRule `json:"events"`
 
 	runAt, until int // minutes after midnight, IST
 }
@@ -91,6 +97,13 @@ func LoadMilestoneRules(path string) (*MilestoneRules, error) {
 	case "doj", "group_doj":
 	default:
 		return nil, fmt.Errorf("milestones %s: service_years_from %q: want doj or group_doj", path, r.ServiceYearsFrom)
+	}
+	switch r.OnNotice {
+	case "":
+		r.OnNotice = "send"
+	case "send", "skip":
+	default:
+		return nil, fmt.Errorf("milestones %s: on_notice %q: want send or skip", path, r.OnNotice)
 	}
 	seen := map[string]bool{}
 	for i := range r.Events {
@@ -279,10 +292,21 @@ func eventIDs(evs []msEvent) []string {
 
 // ---------------------------------------------------------------- runs
 
-// MilestoneRun is what one run did.
+// MilestoneRun is what one run did. It carries milestone ids and reasons,
+// never a date of birth or an age.
 type MilestoneRun struct {
-	Date string   `json:"date"`
-	Due  []string `json:"due"` // MS case ids due on the day
+	Date     string          `json:"date"`
+	Due      []string        `json:"due"`      // MS ids due on the day
+	Already  []string        `json:"already"`  // handled by an earlier run
+	Eligible []string        `json:"eligible"` // passed the send-time checks
+	Skipped  []MilestoneSkip `json:"skipped"`
+	Deferred []string        `json:"deferred"` // could not be checked now; the next run tries again
+}
+
+// MilestoneSkip is one milestone not sent, and why.
+type MilestoneSkip struct {
+	CaseID string `json:"case_id"`
+	Reason string `json:"reason"`
 }
 
 // fetchRoster reads the whole HRIS roster.
@@ -340,9 +364,185 @@ func (a *App) runMilestones(actor, trigger string) (MilestoneRun, error) {
 	}
 	evs := a.milestones.eventsOn(ix, day)
 	run.Due = eventIDs(evs)
-	err = a.emit(core.Receipt{Action: "milestone.run.completed", ActorType: actorType(actor), ActorID: actorID(actor),
-		Data: map[string]any{"date": d, "due": run.Due}})
+	for _, g := range a.groupEvents(evs, &run) {
+		a.sendGroup(d, g, &run)
+	}
+	done := map[string]any{"date": d, "due": len(run.Due), "already": len(run.Already),
+		"eligible": run.Eligible, "skipped": len(run.Skipped), "deferred": run.Deferred}
+	action := "milestone.run.completed"
+	if len(run.Deferred) > 0 {
+		action = "milestone.run.deferred"
+	}
+	err = a.emit(core.Receipt{Action: action, ActorType: actorType(actor), ActorID: actorID(actor), Data: done})
 	return run, err
+}
+
+// msGroup is the milestones one person has on a run, for one audience.
+type msGroup struct {
+	AssociateID, Audience string
+	Events                []msEvent
+}
+
+// groupEvents drops the milestones an earlier run handled and groups the
+// rest by person and audience, in first-seen order.
+func (a *App) groupEvents(evs []msEvent, run *MilestoneRun) []*msGroup {
+	var out []*msGroup
+	by := map[string]*msGroup{}
+	for _, ev := range evs {
+		if a.msHandled(ev.CaseID) {
+			run.Already = append(run.Already, ev.CaseID)
+			continue
+		}
+		k := ev.AssociateID + "|" + ev.Audience
+		g := by[k]
+		if g == nil {
+			g = &msGroup{AssociateID: ev.AssociateID, Audience: ev.Audience}
+			by[k] = g
+			out = append(out, g)
+		}
+		g.Events = append(g.Events, ev)
+	}
+	return out
+}
+
+func (a *App) msHandled(caseID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.msKeys[caseID] != ""
+}
+
+// sendGroup checks one person's milestones at send time: the HRIS record
+// read again (status, exit, notice, contract type), the opt-outs, and the
+// recipient's mailbox. A check that cannot be made now defers the group.
+func (a *App) sendGroup(d string, g *msGroup, run *MilestoneRun) {
+	ids := eventIDs(g.Events)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	as, err := a.hrisSrc.Get(ctx, g.AssociateID)
+	cancel()
+	if err != nil {
+		run.Deferred = append(run.Deferred, ids...)
+		return
+	}
+	if why := a.milestones.ineligible(as, a.today()); why != "" {
+		a.skipMilestones(d, g.AssociateID, ids, why, run)
+		return
+	}
+	var keep []msEvent
+	for _, ev := range g.Events {
+		if a.optedOut(g.AssociateID, ev.Type) {
+			a.skipMilestones(d, g.AssociateID, []string{ev.CaseID}, "opted out of "+strings.ReplaceAll(ev.Type, "_", " ")+" greetings", run)
+			continue
+		}
+		keep = append(keep, ev)
+	}
+	if len(keep) == 0 {
+		return
+	}
+	ids = eventIDs(keep)
+	if mailed(keep) {
+		to := as
+		if g.Audience == "manager" {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			to, err = a.hrisSrc.Get(ctx, as.L1ManagerID)
+			cancel()
+			if err != nil {
+				run.Deferred = append(run.Deferred, ids...)
+				return
+			}
+			if to.Status != "Active" {
+				a.skipMilestones(d, g.AssociateID, ids, "the L1 manager is not active in the HRIS", run)
+				return
+			}
+		}
+		switch ok, why, err := a.mailboxReady(to.WorkEmail); {
+		case err != nil:
+			run.Deferred = append(run.Deferred, ids...)
+			return
+		case !ok:
+			a.skipMilestones(d, g.AssociateID, ids, why, run)
+			return
+		}
+	}
+	run.Eligible = append(run.Eligible, ids...)
+}
+
+// mailed reports whether any of the milestones goes out by mail.
+func mailed(evs []msEvent) bool {
+	for _, ev := range evs {
+		for _, ch := range ev.Channels {
+			if ch == "mail" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ineligible is why a person is not greeted today, or "".
+func (r *MilestoneRules) ineligible(as hris.Associate, today time.Time) string {
+	switch {
+	case as.IsTerminated:
+		return "terminated in the HRIS"
+	case !as.DateOfExit.IsZero() && as.DateOfExit.Before(today):
+		return "separated: the date of exit has passed"
+	case as.Status != "Active":
+		return fmt.Sprintf("not active in the HRIS (%s)", as.Status)
+	case as.IsOnNotice && r.OnNotice == "skip":
+		return "on notice, and the rules greet no one on notice (rules/milestones.json)"
+	case len(r.EligibleContractTypes) > 0 && !inFold(r.EligibleContractTypes, as.ContractType):
+		return fmt.Sprintf("contract type %q is not eligible (rules/milestones.json)", as.ContractType)
+	}
+	return ""
+}
+
+// mailboxReady checks the directory's own record (accountEnabled) before
+// anything is sent.
+func (a *App) mailboxReady(email string) (bool, string, error) {
+	if email == "" {
+		return false, "no work email in the HRIS", nil
+	}
+	rec, found, err := a.LiveDirectoryLookup(email)
+	switch {
+	case err != nil:
+		return false, "", err
+	case !found:
+		return false, "no mailbox in the directory yet", nil
+	case rec["enabled"] == false || (str(rec, "status") != "active" && str(rec, "status") != "enabled"):
+		return false, "the mailbox is disabled in the directory", nil
+	}
+	return true, "", nil
+}
+
+// skipMilestones receipts milestones that are not sent, and why.
+func (a *App) skipMilestones(d, assocID string, ids []string, why string, run *MilestoneRun) {
+	if err := a.emit(core.Receipt{Action: "milestone.skipped", ActorType: "agent", ActorID: "milestones",
+		Data: map[string]any{"date": d, "associate_id": assocID, "case_ids": ids, "reason": why}}); err != nil {
+		run.Deferred = append(run.Deferred, ids...)
+		return
+	}
+	for _, id := range ids {
+		run.Skipped = append(run.Skipped, MilestoneSkip{CaseID: id, Reason: why})
+	}
+}
+
+func (a *App) optedOut(assocID, eventType string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.msOptOut[assocID+"|"+eventType]
+}
+
+// SetMilestoneOptOut records a person's preference for one event type
+// (C3): HR Ops on the employee's request, or the employee themself.
+func (a *App) SetMilestoneOptOut(userID, assocID, eventType string, optOut bool) error {
+	u, ok := a.User(userID)
+	if !ok || (u.Role != "hrops" && !(u.Role == "leaver" && u.EmpID == assocID)) {
+		return fmt.Errorf("REFUSED: only HR Ops or the employee may set a milestone preference")
+	}
+	if eventType != "birthday" && eventType != "work_anniversary" {
+		return fmt.Errorf("unknown event type %q", eventType)
+	}
+	return a.emit(core.Receipt{Action: "milestone.optout.set", ActorType: "human", ActorID: userID,
+		Data: map[string]any{"associate_id": assocID, "event": eventType, "opt_out": optOut}})
 }
 
 // milestoneTick is the scheduler: it closes the days whose window has
@@ -403,7 +603,12 @@ func (a *App) closeMissedDays(day time.Time, minute int) {
 			}
 			ix = newMSIndex(roster)
 		}
-		notSent := eventIDs(a.milestones.eventsOn(ix, x))
+		var notSent []string
+		for _, id := range eventIDs(a.milestones.eventsOn(ix, x)) {
+			if !a.msHandled(id) {
+				notSent = append(notSent, id)
+			}
+		}
 		_ = a.emit(core.Receipt{Action: "milestone.day.closed", ActorType: "system", ActorID: "scheduler",
 			Data: map[string]any{"date": fdate(x), "not_sent": notSent,
 				"reason": fmt.Sprintf("the run for %s did not complete by %s IST; its milestones are skipped", fdate(x), a.milestones.CatchUpUntil)}})
@@ -412,6 +617,22 @@ func (a *App) closeMissedDays(day time.Time, minute int) {
 
 // applyMilestone folds a milestone receipt into state. Called with a.mu held.
 func (a *App) applyMilestone(r core.Receipt) {
+	switch r.Action {
+	case "milestone.optout.set":
+		a.msOptOut[str(r.Data, "associate_id")+"|"+str(r.Data, "event")] = r.Data["opt_out"] == true
+		return
+	case "milestone.skipped":
+		ids, _ := r.Data["case_ids"].([]any)
+		for _, x := range ids {
+			if id, ok := x.(string); ok {
+				a.msKeys[id] = "skipped"
+			}
+		}
+		ss, _ := r.Data["case_ids"].([]string)
+		for _, id := range ss {
+			a.msKeys[id] = "skipped"
+		}
+	}
 	d := str(r.Data, "date")
 	if d == "" {
 		return

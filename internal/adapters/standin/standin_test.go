@@ -132,7 +132,7 @@ func TestLieModeNotApplied(t *testing.T) {
 	}
 }
 
-func TestDirectoryDisableAttributedViaProbe(t *testing.T) {
+func TestDirectoryDisableAttributedByRef(t *testing.T) {
 	a, _ := newEnv(t)
 	in := disable("C1")
 	rep, err := a.Send(ctx, in)
@@ -145,6 +145,66 @@ func TestDirectoryDisableAttributedViaProbe(t *testing.T) {
 	}
 	if v.State != adapters.StateApplied || v.Evidence != core.EvAttributed {
 		t.Fatalf("verdict: %+v", v)
+	}
+}
+
+// A stub whose list GET finds nothing, so only the probe can ground the verdict.
+func probeStub(t *testing.T, lastRef func(in core.Intent) string, in core.Intent) *Adapter {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/directory/users":
+			_, _ = w.Write([]byte("[]"))
+		case "/directory/users/riya.sharma@corp.example":
+			_, _ = w.Write([]byte(`{"id":"U-9","status":"disabled","last_action_ref":"` + lastRef(in) + `"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c, err := adapters.LoadContract(contractPath())
+	if err != nil {
+		t.Fatalf("LoadContract: %v", err)
+	}
+	return New(srv.URL, c, nil)
+}
+
+func TestDirectoryDisableAttributedViaProbe(t *testing.T) {
+	in := disable("C1")
+	a := probeStub(t, func(in core.Intent) string { return core.Short(in.Key) }, in)
+	v, err := a.ReadBack(ctx, in, adapters.Reply{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.State != adapters.StateApplied || v.Evidence != core.EvAttributed || v.ExternalRef != "U-9" {
+		t.Fatalf("verdict: %+v", v)
+	}
+}
+
+func TestDirectoryProbeOtherRefIsObserved(t *testing.T) {
+	in := disable("C1")
+	a := probeStub(t, func(core.Intent) string { return "someone-else" }, in)
+	v, err := a.ReadBack(ctx, in, adapters.Reply{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.State != adapters.StateApplied || v.Evidence != core.EvObserved {
+		t.Fatalf("verdict: %+v", v)
+	}
+}
+
+func TestUnknownActionIsError(t *testing.T) {
+	a, _ := newEnv(t)
+	in := intent("C1", "nope.nothing", "itsm", map[string]any{"x": 1})
+	if _, err := a.Send(ctx, in); err == nil || !strings.Contains(err.Error(), "nope.nothing") {
+		t.Fatalf("Send err: %v", err)
+	}
+	if _, _, err := a.Find(ctx, in); err == nil || !strings.Contains(err.Error(), "nope.nothing") {
+		t.Fatalf("Find err: %v", err)
+	}
+	if _, err := a.ReadBack(ctx, in, adapters.Reply{}); err == nil || !strings.Contains(err.Error(), "nope.nothing") {
+		t.Fatalf("ReadBack err: %v", err)
 	}
 }
 
@@ -184,12 +244,13 @@ func TestFindBeforeAndAfterSend(t *testing.T) {
 
 func TestServerStoppedReadBackUnknown(t *testing.T) {
 	a, srv := newEnv(t)
+	hostport := strings.TrimPrefix(srv.URL, "http://")
 	srv.Close()
 	v, err := a.ReadBack(ctx, ticket(), adapters.Reply{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.State != adapters.StateUnknown || v.Note == "" {
+	if v.State != adapters.StateUnknown || !strings.Contains(v.Note, hostport) {
 		t.Fatalf("verdict: %+v", v)
 	}
 }

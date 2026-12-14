@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	readBackTries = 3
-	readBackGap   = 150 * time.Millisecond
+	readBackTries  = 3
+	readBackGap    = 150 * time.Millisecond
 	defaultTimeout = 1500 * time.Millisecond // matches the kernel's default dispatch timeout
 )
 
@@ -44,16 +44,23 @@ func New(baseURL string, c adapters.Contract, httpClient *http.Client) *Adapter 
 func (a *Adapter) Name() string                { return a.contract.Adapter }
 func (a *Adapter) Contract() adapters.Contract { return a.contract }
 
-func (a *Adapter) params(action string) map[string]string {
-	s, _ := a.contract.Spec(action)
-	return s.Params
+func (a *Adapter) params(action string) (map[string]string, error) {
+	s, ok := a.contract.Spec(action)
+	if !ok {
+		return nil, fmt.Errorf("standin: action %q is not in the contract", action)
+	}
+	return s.Params, nil
 }
 
 // Send POSTs the arguments once. Transport failures are returned as errors;
 // any HTTP status comes back in the Reply.
 func (a *Adapter) Send(ctx context.Context, in core.Intent) (adapters.Reply, error) {
+	p, err := a.params(in.Action)
+	if err != nil {
+		return adapters.Reply{}, err
+	}
 	body, _ := json.Marshal(in.Args)
-	req, err := http.NewRequestWithContext(ctx, "POST", a.base+a.params(in.Action)["path"], bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", a.base+p["path"], bytes.NewReader(body))
 	if err != nil {
 		return adapters.Reply{}, err
 	}
@@ -73,7 +80,11 @@ func (a *Adapter) Send(ctx context.Context, in core.Intent) (adapters.Reply, err
 // lookup lists the target's records carrying our reference, retrying on
 // transport or decode errors.
 func (a *Adapter) lookup(ctx context.Context, in core.Intent) ([]map[string]any, error) {
-	u := fmt.Sprintf("%s/%s?client_ref=%s", a.base, a.params(in.Action)["collection"],
+	p, err := a.params(in.Action)
+	if err != nil {
+		return nil, err
+	}
+	u := fmt.Sprintf("%s/%s?client_ref=%s", a.base, p["collection"],
 		url.QueryEscape(core.Short(in.Key)))
 	var lastErr string
 	for try := 0; try < readBackTries; try++ {
@@ -121,6 +132,9 @@ func (a *Adapter) Find(ctx context.Context, in core.Intent) (adapters.Record, bo
 // ReadBack asks the target what stands, by our client reference, and grades
 // the evidence. A reply that merely said OK is not consulted.
 func (a *Adapter) ReadBack(ctx context.Context, in core.Intent, _ adapters.Reply) (adapters.Verdict, error) {
+	if _, err := a.params(in.Action); err != nil {
+		return adapters.Verdict{}, err
+	}
 	recs, err := a.lookup(ctx, in)
 	if err != nil {
 		return adapters.Verdict{State: adapters.StateUnknown, Note: err.Error()}, nil
@@ -145,7 +159,7 @@ func (a *Adapter) ReadBack(ctx context.Context, in core.Intent, _ adapters.Reply
 // probe checks state-style targets (directory, cards) where the end state can
 // exist without our reference on it. Any failure means "not found".
 func (a *Adapter) probe(ctx context.Context, in core.Intent) (string, string, bool) {
-	p := a.params(in.Action)
+	p, _ := a.params(in.Action) // ReadBack has already validated the action
 	if p["probe"] == "" {
 		return "", "", false
 	}

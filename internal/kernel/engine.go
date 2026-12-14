@@ -36,6 +36,7 @@ func (a *App) Tick() {
 	a.esignSweep()
 	a.flushRefusals()
 	a.runSchedules()
+	a.moveAwayDecisions()
 	for _, c := range a.Cases() {
 		if c.Status != core.CaseOpen {
 			continue
@@ -325,11 +326,11 @@ func (a *App) createApproval(c *core.Case, def StepDef) {
 	away, awayOK := a.approversFor(c.ID).awayOn(approver, a.today())
 	delegated := ""
 	if awayOK {
-		// G2: a delegate from config decides only when they hold the
-		// decision's reserved role and are not the case's subject.
-		if d, ok := a.User(away.Delegate); ok && d.ID != approver && d.Role == rdef.ApproverRole &&
-			(d.EmpID == "" || d.EmpID != c.EmployeeID) {
-			delegated, approver = approver, d.ID
+		// G2: a delegate from config decides only when they may take the
+		// decision (the reserved role, access on, not the case's subject,
+		// its opener or an earlier decider) and are not away themselves.
+		if d, ok := a.usableDelegate(c.ID, approver, away, rdef); ok {
+			delegated, approver = approver, d
 		}
 	}
 	id := fmt.Sprintf("AP-%04d", a.next("approval"))
@@ -403,6 +404,87 @@ func (a *App) resolveApprover(emp core.Employee, rdef ReservedDef) string {
 		}
 	}
 	return ""
+}
+
+// mayTakeDecision reports whether u may be handed a reserved decision on
+// the case (D11, G2): the decision's role, access on, never the case's
+// subject, its opener or anyone who already decided on it.
+func (a *App) mayTakeDecision(caseID string, u core.User, rdef ReservedDef) bool {
+	c, ok := a.Case(caseID)
+	if !ok || u.Role != rdef.ApproverRole {
+		return false
+	}
+	if u.EmpID != "" && (u.EmpID == c.EmployeeID || a.AccessOff(u.EmpID)) {
+		return false
+	}
+	for _, r := range a.Receipts(0, caseID) {
+		if (r.Action == "case.opened" || r.Action == "approval.decided") && r.ActorID == u.ID {
+			return false
+		}
+	}
+	return true
+}
+
+// usableDelegate is the away approver's delegate from config, when they
+// may take the decision and are not away themselves.
+func (a *App) usableDelegate(caseID, approver string, away ApproverAway, rdef ReservedDef) (string, bool) {
+	d, ok := a.User(away.Delegate)
+	if !ok || d.ID == approver || !a.mayTakeDecision(caseID, d, rdef) {
+		return "", false
+	}
+	if _, gone := a.approvers.Load().awayOn(d.ID, a.today()); gone {
+		return "", false
+	}
+	return d.ID, true
+}
+
+// moveAwayDecisions (G2) moves each open decision whose approver is away
+// today (rules/approvers.json in force) to their delegate, with a receipt,
+// under the same checks as a new decision. Without a usable delegate the
+// decision stays and HR Ops gets one item; never approved by silence.
+func (a *App) moveAwayDecisions() {
+	rules := a.approvers.Load()
+	if rules == nil || len(rules.Away) == 0 {
+		return
+	}
+	today := a.today()
+	a.workMu.Lock()
+	defer a.workMu.Unlock()
+	a.mu.Lock()
+	var aps []core.Approval
+	for _, ap := range a.approvals {
+		if ap.Status == core.ApprovalOpen && ap.ApproverID != "" {
+			if c := a.cases[ap.CaseID]; c != nil && c.Status == core.CaseOpen {
+				aps = append(aps, *ap)
+			}
+		}
+	}
+	a.mu.Unlock()
+	sort.Slice(aps, func(i, j int) bool { return aps[i].ID < aps[j].ID })
+	for _, ap := range aps {
+		away, ok := rules.awayOn(ap.ApproverID, today)
+		if !ok {
+			continue
+		}
+		rdef, _ := a.ReservedByID(ap.ReservedID)
+		if d, ok := a.usableDelegate(ap.CaseID, ap.ApproverID, away, rdef); ok {
+			_ = a.emit(core.Receipt{CaseID: ap.CaseID, StepID: ap.StepID, Action: "approval.delegated", ActorType: "system",
+				ActorID: "resolver", Data: map[string]any{"approval_id": ap.ID, "from": ap.ApproverID, "to": d,
+					"why": fmt.Sprintf("%s is away %s to %s (rules/approvers.json): the open decision moves to the delegate", a.userName(ap.ApproverID), away.From, away.To)}})
+			continue
+		}
+		flagged := false
+		for _, it := range a.InDoubt(true) {
+			if it.CaseID == ap.CaseID && strings.Contains(it.Reason, ap.ID) && strings.Contains(it.Reason, "away") {
+				flagged = true
+			}
+		}
+		if !flagged {
+			a.openCaseInDoubt(ap.CaseID, fmt.Sprintf(
+				"approval %s (%s) is for %s, who is away %s to %s, and no delegate who may take it is on file: it stays with them; HR Ops decides who acts (never approved by silence)",
+				ap.ID, ap.ReservedID, a.userName(ap.ApproverID), away.From, away.To))
+		}
+	}
 }
 
 // accessOffLocked reports whether the person's access is off: an exit

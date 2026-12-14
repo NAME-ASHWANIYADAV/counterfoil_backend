@@ -283,3 +283,66 @@ func TestD6CrashBetweenSendAndCommitReconciled(t *testing.T) {
 		t.Fatalf("disabled directory records for the leaver = %d, want 1", disabled)
 	}
 }
+
+// G2: an away entry made after a decision was created moves that open
+// decision to the delegate too, with a receipt, under the same checks as
+// a new one (the reserved role, never the case's subject).
+func TestG2OpenDecisionMovesToDelegate(t *testing.T) {
+	a, _ := newTestApp(t, withSecondManager(t))
+	t.Setenv("CFOIL_DEMO_DATE", "2026-12-16")
+	id, err := a.StartResignation(exitEmp, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ap *core.Approval
+	waitFor(t, "RSV-1", func() bool { ap = approvalOn(a, id); return ap != nil })
+	if ap.ApproverID != "arjun" {
+		t.Fatalf("approver = %s", ap.ApproverID)
+	}
+	proposeAndConfirm(t, a, "rules", "approvers",
+		`{"format": "counterfoil.approvers/v1", "away": [{"user": "arjun", "from": "2026-12-15", "to": "2026-12-31", "delegate": "sanjay"}]}`)
+	a.Tick()
+	got, _ := a.Approval(ap.ID)
+	if got.ApproverID != "sanjay" {
+		t.Fatalf("open decision approver = %s, want the delegate sanjay", got.ApproverID)
+	}
+	if receiptCount(t, a, "approval.delegated") != 1 {
+		t.Fatal("no receipt for moving the open decision")
+	}
+	a.Tick()
+	if receiptCount(t, a, "approval.delegated") != 1 {
+		t.Fatal("moved again on the next tick")
+	}
+	if err := a.DecideApproval(ap.ID, "sanjay", "9963", true, nil, "ok"); err != nil {
+		t.Fatalf("the delegate cannot decide: %v", err)
+	}
+}
+
+// G2: a delegate without the role (HR Admin for a manager's decision) does
+// not take an open decision: it stays, and HR Ops gets one item.
+func TestG2OpenDecisionUnqualifiedDelegateEscalates(t *testing.T) {
+	a, _ := newTestApp(t, withSecondManager(t))
+	t.Setenv("CFOIL_DEMO_DATE", "2026-12-16")
+	id, err := a.StartResignation(exitEmp, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ap *core.Approval
+	waitFor(t, "RSV-1", func() bool { ap = approvalOn(a, id); return ap != nil })
+	proposeAndConfirm(t, a, "rules", "approvers",
+		`{"format": "counterfoil.approvers/v1", "away": [{"user": "arjun", "from": "2026-12-15", "to": "2026-12-31", "delegate": "meera"}]}`)
+	a.Tick()
+	a.Tick()
+	if got, _ := a.Approval(ap.ID); got.ApproverID != "arjun" {
+		t.Fatalf("open decision moved to %s, who holds no manager role", got.ApproverID)
+	}
+	n := 0
+	for _, it := range a.InDoubt(true) {
+		if it.CaseID == id && it.OwnerRole == "hrops" && strings.Contains(it.Reason, ap.ID) && strings.Contains(it.Reason, "away") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("HR Ops items for the away approver = %d, want 1", n)
+	}
+}

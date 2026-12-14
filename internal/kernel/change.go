@@ -87,7 +87,9 @@ var ruleSets = map[string]ruleSet{
 		parse:   func(_ *App, b []byte) (any, error) { return parseCalendar(b, "calendar") },
 		install: func(a *App, v any) { a.calendar.Store(v.(*Calendar)) },
 		dryRun:  calDryRun},
-	"approvers": {file: "approvers.json", perCase: true,
+	// Absences are today's facts: every open case reads the version in
+	// force, and open decisions move too (G2).
+	"approvers": {file: "approvers.json",
 		parse:   parseApprovers,
 		install: func(a *App, v any) { a.approvers.Store(v.(*ApproverRules)) },
 		dryRun:  approversDryRun},
@@ -814,7 +816,7 @@ func approversDryRun(a *App, _, nv any) []string {
 	if len(out) == 0 {
 		out = []string{"no approver away"}
 	}
-	return append(out, "decisions already created keep their approver")
+	return append(out, "open decisions held by an away approver move to the delegate too, under the same checks")
 }
 
 // Allowlist is rules/allowlist.json: the demo's recipient allowlist (O2).

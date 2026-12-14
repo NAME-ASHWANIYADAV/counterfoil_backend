@@ -607,7 +607,7 @@ func (a *App) apply(r core.Receipt) {
 		if t := a.tasks[str(d, "task_id")]; t != nil {
 			t.UserID = str(d, "to")
 		}
-	case "approval.reassigned":
+	case "approval.reassigned", "approval.delegated":
 		if ap := a.approvals[str(d, "approval_id")]; ap != nil {
 			ap.ApproverID = str(d, "to")
 		}

@@ -1,5 +1,5 @@
 {
   "format": "counterfoil.approvers/v1",
-  "note": "G2: an approver who is away, dates inclusive. A new decision goes to the delegate when the delegate holds the decision's reserved role; otherwise it escalates to the approver's head (else HR Ops decides who). A decision already created keeps its approver. HR edits this in the rule editor; two people activate it.",
+  "note": "G2: an approver who is away, dates inclusive. A new decision goes to the delegate when the delegate holds the decision's reserved role; otherwise it escalates to the approver's head (else HR Ops decides who). An open decision already created moves to the delegate as well, under the same checks, with a receipt. HR edits this in the rule editor; two people activate it.",
   "away": []
 }

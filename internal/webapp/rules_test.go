@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -91,5 +93,28 @@ func TestRuleEditorTemplatesAndOptOut(t *testing.T) {
 	}
 	if receiptsNamed(app, "milestone.optout.set") != 1 {
 		t.Fatal("no opt-out receipt")
+	}
+}
+
+// 6.8: the probation reminder goes in through the editor's new-package
+// form, as data, and is activated by a second person.
+func TestRuleEditorNewPackage(t *testing.T) {
+	s, app := newTestServer(t)
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "rehearsal", "probation-reminder.package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, meera := signIn(t, s, "dev"), signIn(t, s, "meera")
+	postForm(s, dev, "/rules/propose", url.Values{"kind": {"package"}, "doc": {string(doc)}})
+	chs := app.Changes()
+	if len(chs) != 1 || chs[0].Target != "probation" {
+		t.Fatalf("changes = %+v", chs)
+	}
+	postForm(s, meera, "/rules/confirm", url.Values{"id": {chs[0].ID}, "hash": {chs[0].Hash}, "pin": {"5529"}})
+	if p, ok := app.PackageByName("probation"); !ok || !p.Active {
+		t.Fatal("the probation package is not active")
+	}
+	if body := get(s, dev, "/rules").Body.String(); !strings.Contains(body, "package: probation") {
+		t.Fatal("the editor does not list the new package")
 	}
 }

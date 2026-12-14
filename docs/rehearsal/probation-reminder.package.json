@@ -1,0 +1,20 @@
+{
+  "format": "counterfoil.package/v1",
+  "name": "probation",
+  "version": "1.0.0",
+  "service_line": "Probation reviews",
+  "description": "Remind the manager 7 days before probation ends. The HRIS file has no probation column, so probation ends on the date of joining plus the rule pack's probation months, and each case records that basis. Added as data through the rule editor: checked, dry-run, activated by two people.",
+  "schedule": {
+    "each": "employee",
+    "date_from": "join_date",
+    "add_months_rule": "probation.months",
+    "days_before": 7,
+    "fact": "probation_end",
+    "basis_fact": "probation_basis",
+    "note": "one case per person, opened 7 days before the computed probation end"
+  },
+  "steps": [
+    {"id": "review", "n": 1, "title": "Probation review: confirm or extend before the probation end date", "kind": "human_input", "role": "manager", "escalate": true, "auto": false},
+    {"id": "close", "n": 2, "title": "Case closed", "kind": "rule", "impl": "close_case", "auto": true, "depends_on": ["review"]}
+  ]
+}

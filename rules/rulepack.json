@@ -21,6 +21,10 @@
     "days": 7,
     "cite": "Sample HR policy §9.1 (relieving and experience letter) — synthetic policy for the demo"
   },
+  "probation": {
+    "months": 6,
+    "cite": "Sample HR policy §3.1 (probation of six months from the date of joining) — synthetic policy for the demo"
+  },
   "leave_encashment": {
     "cite": "Sample HR policy §6.4: earned leave encashed at gross/30 per day — synthetic policy for the demo"
   },

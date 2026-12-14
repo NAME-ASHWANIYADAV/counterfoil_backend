@@ -47,7 +47,7 @@ type Server struct {
 
 func New(dataDir string, employeesPath string) (*Server, error) {
 	s := &Server{dir: dataDir, services: map[string]*Service{}, mux: http.NewServeMux()}
-	for _, name := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail", "chat", "sheet"} {
+	for _, name := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail", "chat", "sheet", "mynd"} {
 		s.services[name] = &Service{Name: name, Collection: collectionOf(name),
 			Seen: map[string]string{}, Records: map[string]Record{}}
 	}
@@ -78,6 +78,8 @@ func collectionOf(name string) string {
 		return "messages"
 	case "sheet":
 		return "requests"
+	case "mynd":
+		return "ff-inputs"
 	default:
 		return "items"
 	}
@@ -208,6 +210,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /directory/sessions/revoke", s.revokeSessions)
 
 	s.sheetRoutes()
+	s.myndRoutes()
 	s.esignRoutes()
 
 	// Reads: the other team's own records.
@@ -565,9 +568,10 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 	titles := map[string]string{
 		"itsm": "IT Service Desk — tickets", "directory": "Directory — accounts",
 		"cards": "Access cards", "payroll": "Payroll — drafts and payments",
-		"canarysys": "Canary target (always lies, by design)"}
+		"canarysys": "Canary target (always lies, by design)",
+		"mynd":      "MYND payroll — STAND-IN (MYND publishes no API; this shape is ours) — F&F inputs"}
 	var out []uiSvc
-	for _, name := range []string{"directory", "cards", "itsm", "payroll", "canarysys"} {
+	for _, name := range []string{"directory", "cards", "itsm", "payroll", "mynd", "canarysys"} {
 		svc := s.services[name]
 		u := uiSvc{Name: name, Title: titles[name], Lie: svc.Lie || name == "canarysys"}
 		var ids []string
@@ -578,7 +582,7 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 		for _, id := range ids {
 			rec := svc.Records[id]
 			var parts []string
-			for _, k := range []string{"name", "email", "employee_id", "type", "asset", "amount_inr", "period", "zones", "due"} {
+			for _, k := range []string{"name", "email", "employee_id", "type", "asset", "amount_inr", "period", "zones", "due", "statement_no", "reason"} {
 				if v, ok := rec[k]; ok && v != "" && v != nil {
 					parts = append(parts, fmt.Sprintf("%s: %v", k, v))
 				}
@@ -586,6 +590,9 @@ func (s *Server) ui(w http.ResponseWriter, r *http.Request) {
 			ref, _ := rec["client_ref"].(string)
 			if ref == "" {
 				ref, _ = rec["last_action_ref"].(string)
+			}
+			if ref == "" {
+				ref, _ = rec["ref"].(string)
 			}
 			st, _ := rec["status"].(string)
 			u.Rows = append(u.Rows, uiRow{ID: id, Body: strings.Join(parts, " · "), Status: st, Ref: ref})

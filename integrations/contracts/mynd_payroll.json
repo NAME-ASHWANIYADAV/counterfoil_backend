@@ -1,0 +1,29 @@
+{
+  "format": "counterfoil.adapter/v1",
+  "adapter": "mynd_payroll",
+  "system": "MYND payroll, STAND-IN only (MYND publishes no API documentation; this F&F input and status shape is ours, not MYND's, until TBO shares MYND's spec)",
+  "mode": "standin",
+  "auth": "none",
+  "env": [],
+  "read_fields": ["id", "ref", "status", "statement_no", "reason", "release_ref", "amount_inr", "period"],
+  "actions": {
+    "payroll.stage": {
+      "identity_fields": [],
+      "write_fields": ["employee_id", "payroll_id", "amount_inr", "period", "status"],
+      "idempotency": "search_before_create",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {}
+    },
+    "payroll.release": {
+      "identity_fields": [],
+      "write_fields": ["employee_id", "payroll_id", "amount_inr", "period", "type", "input_id"],
+      "idempotency": "search_before_create",
+      "read_back": "by_id",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {}
+    }
+  }
+}

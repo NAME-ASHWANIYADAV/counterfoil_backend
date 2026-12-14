@@ -66,15 +66,20 @@ func TestContractAndBindingsLoad(t *testing.T) {
 	}
 	// The esign family has its own stand-in adapter (internal/adapters/esign)
 	// and the hris family the Darwinbox stand-in's (internal/adapters/darwinbox);
-	// every other family is bound to this one.
+	// payroll the MYND stand-in's (internal/adapters/mynd_payroll); every
+	// other family is bound to this one.
 	if b.Families["esign"] != "esign_standin" {
 		t.Fatalf("family esign bound to %q, want esign_standin", b.Families["esign"])
 	}
 	if b.Families["hris"] != "darwinbox_standin" {
 		t.Fatalf("family hris bound to %q, want darwinbox_standin", b.Families["hris"])
 	}
+	if b.Families["payroll"] != "mynd_payroll" {
+		t.Fatalf("family payroll bound to %q, want mynd_payroll", b.Families["payroll"])
+	}
 	delete(b.Families, "esign")
 	delete(b.Families, "hris")
+	delete(b.Families, "payroll")
 	reg := adapters.NewRegistry(b)
 	if err := reg.Register(New("http://127.0.0.1:1", c, nil)); err != nil {
 		t.Fatal(err)
@@ -87,12 +92,15 @@ func TestContractAndBindingsLoad(t *testing.T) {
 			t.Fatalf("family %s bound to %s", fam, name)
 		}
 	}
-	for _, fam := range []string{"itsm", "directory", "cards", "payroll", "canary"} {
+	for _, fam := range []string{"itsm", "directory", "cards", "canary"} {
 		if b.Families[fam] != "standin" {
 			t.Fatalf("family %s not bound to standin", fam)
 		}
 	}
 	for action := range c.Actions {
+		if adapters.Family(action) == "payroll" {
+			continue
+		}
 		if _, _, err := reg.Resolve(action); err != nil {
 			t.Fatalf("resolve %s: %v", action, err)
 		}

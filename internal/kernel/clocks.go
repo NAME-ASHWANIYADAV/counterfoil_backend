@@ -38,7 +38,7 @@ func (a *App) startClocks(caseID string, emp core.Employee, boundLWD string, ffE
 		Basis: rp.FinalWages.Cite, NeedsLegalConfirmation: rp.FinalWages.NeedsLegalConfirmation,
 		StartEvent: "separation.accepted", StartDate: boundLWD,
 		DueDate: fdate(due), SkippedDays: skipped,
-		EvidenceRequired: core.EvAttributed, ClosesOnAction: "payment.released",
+		EvidenceRequired: core.EvAttributed, ClosesOnAction: "payment.paid",
 	}); err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ func (a *App) startClocks(caseID string, emp core.Employee, boundLWD string, ffE
 			Basis: rp.Gratuity.Cite, NeedsLegalConfirmation: rp.Gratuity.NeedsLegalConfirmation,
 			StartEvent: "separation.accepted", StartDate: boundLWD,
 			DueDate:          fdate(gDue),
-			EvidenceRequired: core.EvAttributed, ClosesOnAction: "payment.released",
+			EvidenceRequired: core.EvAttributed, ClosesOnAction: "payment.paid",
 		}); err != nil {
 			return err
 		}

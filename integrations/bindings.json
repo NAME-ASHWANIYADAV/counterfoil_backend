@@ -4,7 +4,7 @@
     "itsm": "standin",
     "directory": "standin",
     "cards": "standin",
-    "payroll": "standin",
+    "payroll": "mynd_payroll",
     "mail": "standin",
     "chat": "standin",
     "canary": "standin",

@@ -42,7 +42,7 @@ func (a *App) Tick() {
 		a.Evaluate(c.ID)
 		// The deadline monitor keeps watching until every clock closes.
 		for _, def := range a.StepDefs(c) {
-			if def.Impl == "deadline_monitor" || def.Impl == "admin_row" || def.Impl == "esign_document" {
+			if def.Impl == "deadline_monitor" || def.Impl == "admin_row" || def.Impl == "esign_document" || def.Impl == "payroll_status" {
 				if st := c.Steps[def.ID]; st != nil && st.Status == core.StepRunning {
 					a.runImpl(c.ID, def)
 				}
@@ -390,8 +390,9 @@ func (a *App) approvalRequest(c *core.Case, def StepDef, emp core.Employee) (map
 		return a.offerApproval(c, def)
 	case "RSV-6":
 		ff, _ := asJSON[FFFacts](c.Facts["ff"])
+		input := a.committedRef(c.ID, "ff_stage")
 		req := Envelope("payroll.release", map[string]any{
-			"employee_id": emp.ID, "payroll_id": emp.PayrollID,
+			"employee_id": emp.ID, "payroll_id": emp.PayrollID, "input_id": input,
 			"amount_inr": ff.Total, "period": ff.Period, "type": "full_and_final",
 		})
 		facts := []core.Fact{
@@ -401,7 +402,8 @@ func (a *App) approvalRequest(c *core.Case, def StepDef, emp core.Employee) (map
 		for _, l := range ff.Lines {
 			facts = append(facts, core.Fact{Label: l.Label, Value: fmt.Sprintf("₹%.2f", l.Amount), Source: l.Cite})
 		}
-		facts = append(facts, core.Fact{Label: "Staged draft", Value: "held in the payroll stand-in, not payable until this sign-off", Source: "payroll stand-in"})
+		facts = append(facts, core.Fact{Label: "Staged F&F input", Value: input + ": held, not payable until this sign-off; status " + firstNonEmpty(factStr(c, "payroll_status"), "not yet read"),
+			Source: "MYND payroll stand-in (MYND publishes no API)"})
 		return req, facts
 	}
 	return map[string]any{"action": "unknown"}, nil
@@ -964,6 +966,8 @@ func (a *App) runImpl(caseID string, def StepDef) {
 			fmt.Sprintf("final settlement ₹%.2f (%d lines, each cited)", ff.Total, len(ff.Lines)))
 	case "admin_row":
 		a.adminRowCheck(caseID, def)
+	case "payroll_status":
+		a.payrollStatusCheck(caseID, def)
 	case "esign_watch":
 		a.watchEnvelope(caseID, def)
 	case "esign_document":

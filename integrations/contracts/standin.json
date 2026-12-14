@@ -144,7 +144,7 @@
     },
     "payroll.release": {
       "identity_fields": [],
-      "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],
+      "write_fields": ["employee_id","input_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],
       "idempotency": "native_key",
       "read_back": "by_ref",
       "evidence": "attributed",

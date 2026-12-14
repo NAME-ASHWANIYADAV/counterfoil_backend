@@ -8,7 +8,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
+	"counterfoil/internal/adapters"
 	"counterfoil/internal/core"
 )
 
@@ -289,4 +291,81 @@ func (a *App) assetEvent(t core.Task, def StepDef, userID string) {
 	}
 	_ = a.emit(core.Receipt{CaseID: t.CaseID, StepID: t.StepID, Action: action, ActorType: "human",
 		ActorID: userID, Evidence: ev, Data: data})
+}
+
+// ---------------------------------------------------------------- F&F status
+
+// payrollSource names the payroll system in receipts and on screen.
+const payrollSource = "MYND payroll stand-in (MYND publishes no API; status read by our reference)"
+
+// payrollStatusCheck reads the staged F&F input's status from the payroll
+// system by its id, on every tick while the step runs, and records only
+// what changed. Paid (with a statement number, on the input released
+// under our mandate) closes the final-wages clock through payment.paid.
+// Rejected goes to the F&F owner with MYND's reason; the step keeps
+// watching and the clock keeps running (D13).
+func (a *App) payrollStatusCheck(caseID string, def StepDef) {
+	c, ok := a.Case(caseID)
+	if !ok {
+		return
+	}
+	stage, ok := a.committedIntent(caseID, "ff_stage")
+	if !ok || stage.ExternalRef == "" {
+		a.openInDoubt(caseID, def.ID, "", "payroll", "no staged F&F input on record to read", nil)
+		return
+	}
+	ad, _, err := a.adapters.Resolve(stage.Action)
+	var getter adapters.Getter
+	if err == nil {
+		getter, ok = ad.(adapters.Getter)
+	}
+	if err != nil || !ok {
+		a.openInDoubt(caseID, def.ID, "", "payroll", "the bound payroll adapter cannot read an F&F input's status", nil)
+		return
+	}
+	ctx, cancel := a.opCtx()
+	rec, err := getter.Get(ctx, stage.Action, stage.ExternalRef)
+	cancel()
+	if err != nil {
+		if c.Facts["payroll_unreachable"] != true {
+			a.updateFacts(caseID, def.ID, map[string]any{"payroll_unreachable": true})
+		}
+		return
+	}
+	status, stmt, reason := str(rec, "status"), str(rec, "statement_no"), str(rec, "reason")
+	sig := status + "|" + stmt + "|" + reason
+	if factStr(c, "payroll_seen") != sig {
+		a.updateFacts(caseID, def.ID, map[string]any{"payroll_seen": sig, "payroll_status": status,
+			"payroll_statement": stmt, "payroll_reason": reason, "payroll_unreachable": false,
+			"payroll_source": payrollSource})
+		if status == "Rejected" {
+			a.toFFOwner(c, fmt.Sprintf(
+				"MYND (stand-in) shows the F&F input %s Rejected: %s. The final-wages clock keeps running; correct the input in MYND, then the status is read again",
+				stage.ExternalRef, firstNonEmpty(reason, "no reason given")))
+		}
+	}
+	rel, released := a.committedIntent(caseID, "ff_approve")
+	if status != "Paid" || stmt == "" || !released || str(rec, "release_ref") != core.Short(rel.Key) {
+		return
+	}
+	_ = a.emit(core.Receipt{CaseID: caseID, StepID: def.ID, Action: "payment.paid", ActorType: "agent",
+		ActorID: "payroll_status", Evidence: core.EvAttributed,
+		Data: map[string]any{"input_id": stage.ExternalRef, "statement_no": stmt, "amount_inr": rel.Args["amount_inr"],
+			"mandate_id": rel.MandateID, "source": payrollSource}})
+	a.markStepDone(caseID, def, "agent:payroll_status", false, core.EvAttributed,
+		fmt.Sprintf("Paid in MYND (stand-in): statement %s, input %s released under our reference", stmt, stage.ExternalRef))
+}
+
+// toFFOwner opens an item for the case's named F&F owner (the RSV-6
+// approver), tied to no step, so the watch goes on.
+func (a *App) toFFOwner(c *core.Case, reason string) {
+	emp, _ := a.Employee(c.EmployeeID)
+	rdef, _ := a.ReservedByID("RSV-6")
+	owner := a.resolveApprover(emp, rdef)
+	it := core.InDoubtItem{
+		ID: fmt.Sprintf("ID-%04d", a.next("indoubt")), CaseID: c.ID, OwnerRole: "payroll", OwnerID: owner,
+		Open: true, Created: time.Now().UTC(), Reason: reason,
+	}
+	_ = a.emit(core.Receipt{CaseID: c.ID, Action: "indoubt.opened", ActorType: "agent", ActorID: "payroll_status",
+		Data: map[string]any{"item": it, "reason": reason, "source": payrollSource}})
 }

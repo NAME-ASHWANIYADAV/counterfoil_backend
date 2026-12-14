@@ -370,6 +370,7 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["period"] = factStr(c, "ff_period")
 		args["status"] = "held"
 	case "payroll.release":
+		args["input_id"] = a.committedRef(c.ID, "ff_stage")
 		args["payroll_id"] = emp.PayrollID
 		args["amount_inr"] = factFloat(c, "ff_total")
 		args["period"] = factStr(c, "ff_period")

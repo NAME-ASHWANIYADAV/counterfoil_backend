@@ -26,6 +26,10 @@
 - Work on branch `round2`, with one commit per task. Nothing is pushed without the team's approval.
 - Commit trailer: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - After every task, `go vet ./...` and `go test ./...` must pass.
+- Engineering bar: this is a production integration, not a prototype.
+  - Every behaviour is written test-first.
+  - Every task gets a spec-compliance review and a code-quality review before the next task starts.
+  - A task counts as done only on test and command output, never on a claim.
 
 ## File map (Phase 1)
 
@@ -84,16 +88,19 @@ Each owner records the values listed below in the password manager under the env
   | Type | Permissions |
   |---|---|
   | Application | `User.ReadWrite.All`, `User.RevokeSessions.All`, `Mail.Send`, `Mail.Read` |
-  | Delegated | `ChannelMessage.Send`, `Files.ReadWrite`, `offline_access`, `User.Read` |
+  | Delegated | `ChannelMessage.Send`, `Files.ReadWrite.All`, `offline_access`, `User.Read` |
+
+  `Files.ReadWrite.All` is needed because the Admin sheet sits in a SharePoint site, not in the service user's own OneDrive. Task 2.1 tries `Sites.Selected` (one site only) as the narrower option.
 
   Then **Grant admin consent**.
 - [ ] Recommended: limit the app's mail access to the service mailbox only (Exchange "RBAC for Applications").
 - [ ] In Teams, create the team **TBO People Updates** with a channel **Milestones**, and add the service user. Use "Get link to channel" to note the team ID and channel ID (`CFOIL_TEAMS_TEAM_ID`, `CFOIL_TEAMS_CHANNEL_ID`).
-- [ ] **Admin sheet.** Signed in as the service user, open OneDrive and create the folder `Counterfoil` with the workbook `Admin Allocations.xlsx`.
+- [ ] **Admin sheet (on SharePoint, like TBO's).** Signed in as the M365 admin, create a SharePoint team site named **TBO Admin** and add the service user as a member.
+  - In the site's **Documents** library, create the workbook `Admin Allocations.xlsx`.
   - In it, make one Excel **table** (Insert → Table) named `Requests`.
   - Its column headers, in this order: `Ref`, `Type`, `Associate ID`, `Name`, `Date`, `Location`, `Unit`, `Requested On`, `Request`, `Request Note`, `Status`, `Seat No`, `Card No`, `Done By`, `Done On`, `Admin Note`.
-  - Share it for editing with the team member who plays Admin in the demo ("specific people").
-  - `CFOIL_ADMIN_SHEET_PATH` is `/Counterfoil/Admin Allocations.xlsx`, and `CFOIL_ADMIN_SHEET_TABLE` is `Requests`.
+  - Share the workbook for editing with the team member who plays Admin in the demo ("specific people").
+  - `CFOIL_ADMIN_SITE` is `<org>.sharepoint.com:/sites/TBOAdmin`, `CFOIL_ADMIN_SHEET_PATH` is `/Admin Allocations.xlsx`, and `CFOIL_ADMIN_SHEET_TABLE` is `Requests`.
 - [ ] List the team-controlled test addresses that may receive mail (`CFOIL_MAIL_ALLOWLIST`, comma-separated). Pick one as the redirect inbox (`CFOIL_MAIL_REDIRECT`).
 
 ### 0.4 Render
@@ -623,7 +630,7 @@ Each phase starts by writing its detailed plan with the writing-plans skill, usi
   | Graph users | Create, get, patch and delete a user; measure the replication lag |
   | Graph mail | `sendMail`, then find the message in Sent Items by an extended property |
   | Teams | Delegated post to a channel via device code |
-  | Admin sheet | With the same delegated login: add a row to `Requests`, find it again by `Ref` after Admin has sorted the table, and write while the file is open in Excel for the web |
+  | Admin sheet | With the same delegated login: resolve the SharePoint site and its drive; add a row to `Requests`; find it again by `Ref` after Admin has sorted the table; write while the file is open in Excel for the web; check whether `Sites.Selected` alone is enough |
   | DocuSign | JWT login; create an envelope with a custom field; list status changes by that field; verify the Connect HMAC |
 
 - **2.2 OAuth token manager** (`internal/adapters/oauth`): client credentials, refresh token and JWT bearer (RS256 with `crypto/rsa`). It caches tokens and refreshes once on a 401 (I1). `invalid_grant` turns the adapter's health red (I2).
@@ -633,6 +640,7 @@ Each phase starts by writing its detailed plan with the writing-plans skill, usi
 - **2.6 `teams` adapter** (`chat.post`) and the `cfoil auth m365` device-code command. It signs in once as the service user, with the delegated scopes for Teams and the Admin sheet, and writes the refresh token only to the local `.env`; the team copies it to Render. It never prints or logs the token.
 - **2.7 `docusign` adapter**: `esign.envelope.create/void/correct`, status read-back, and a hash of the combined PDF.
 - **2.8 `admin_excel` adapter** and contract for the `cards` family: `cards.issue`, `cards.update`, `cards.cancel` and `cards.revoke`.
+  - The workbook is addressed by SharePoint site and path, both from config.
   - Find by `Ref` before adding a row.
   - `write_fields` lists only Counterfoil's columns (spec §3.5).
   - Read-back takes `Status`, `Seat No` and `Card No` from Admin's columns. Evidence is `observed`.
@@ -650,9 +658,7 @@ Each phase starts by writing its detailed plan with the writing-plans skill, usi
 - 3.6 Withdrawal → compensations, each with a receipt (A2). Rehire with an old account → in doubt (A11).
 - 3.7 Seat and card request: an `Issue` row in the Admin sheet, plus a Teams/mail note to Admin.
   - A DOJ change updates the row's `Date` (A1). A withdrawal sets `Request = Cancelled` (A2).
-  - The row's due date comes from config. Default: DOJ−2 working days. After that the escalation ladder runs.
-  - The fallback for a local file (D-6) is one-click acknowledgement over mail or Teams, behind the same `cards` binding.
-- 3.8 Readiness board UI, with Admin's open rows, `Cannot do` rows (F9) and card-number clashes (F7).
+  - The row's due date comes from config. Default: DOJ−2 working days. After that the escalation ladder runs.- 3.8 Readiness board UI, with Admin's open rows, `Cannot do` rows (F9) and card-number clashes (F7).
 - 3.9 Drills A1–A11 and F1–F11.
 
 ### Phase 4: e-signature (18–19 Dec)
@@ -678,13 +684,18 @@ Each phase starts by writing its detailed plan with the writing-plans skill, usi
 ### Phase 6: exit, access and change control (20–21 Dec, feature freeze)
 - 6.1 Exit effects bound to Entra, Zoho and the Admin sheet; access off at 18:00 on the LWD, or at once on termination (D9); revoke as its own step (D10); a `Revoke` row for the access card; one read-back at LWD+1.
 - 6.2 Laptop return as a two-event obligation; F&F never waits for it (D2, D12).
+- 6.2a `mynd_payroll` adapter and contract, in stand-in mode only (D-10).
+  - `payroll.stage` submits the F&F input with our ref; `payroll.release` still needs the RSV-6 mandate.
+  - Read-back is the status by ref: Received, Processed, Paid or Rejected, with MYND's statement number.
+  - A `Rejected` status goes to the F&F owner with MYND's reason, and the clock keeps running (D13).
+  - The binding switches `payroll` to `mynd_payroll`. The screen and the receipts say "stand-in".
 - 6.3 Clearance board.
 - 6.4 HRIS events for LWD change, revoke and termination → case updates (D7, D8). A leaver's tasks are reassigned (D11).
 - 6.5 IT and Admin roles; `policy/fields.json`; a server-side filter; the field-leak test (G6).
 - 6.6 Personas mapped to rows of the dummy file.
 - 6.7 HR rule editor (milestone events, templates, escalation timings, kit rules, holidays, approvers, allowlist) → package versions, dry-run, two-person activation and rollback (G5).
 - 6.8 Rehearse the probation reminder as the live extension test.
-- 6.9 Drills D1–D12 and G1–G6.
+- 6.9 Drills D1–D13 and G1–G6.
 
 ### Phase 7: proof (22–23 Dec; submit by 12:00 on 24 Dec)
 - 7.1 `cfoil drills`: one command runs every drill and prints the table for the metrics slide.

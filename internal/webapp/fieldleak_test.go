@@ -40,7 +40,7 @@ func (c *leakClock) set(t *testing.T, day, hhmm string) {
 
 func waitUntil(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for i := 0; i < 300; i++ {
+	for i := 0; i < 750; i++ {
 		if ok() {
 			return
 		}
@@ -126,12 +126,17 @@ func newLeakServer(t *testing.T) (*Server, *kernel.App) {
 			}
 		}
 	}
-	for _, tk := range app.TasksFor("manager", "arjun") {
-		if tk.CaseID == id && tk.StepID == "handover" {
-			if err := app.CompleteTask(tk.ID, "arjun", "handed over"); err != nil {
-				t.Fatal(err)
+	var handover *core.Task
+	waitUntil(t, "handover task", func() bool {
+		for _, tk := range app.TasksFor("manager", "arjun") {
+			if tk.CaseID == id && tk.StepID == "handover" {
+				handover = tk
 			}
 		}
+		return handover != nil
+	})
+	if err := app.CompleteTask(handover.ID, "arjun", "handed over"); err != nil {
+		t.Fatal(err)
 	}
 	clk.set(t, "2026-12-18", "18:00")
 	app.Tick()

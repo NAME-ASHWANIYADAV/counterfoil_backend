@@ -6,3 +6,4 @@ export/
 .env
 bin/
 brag-output*/
+*.xlsx

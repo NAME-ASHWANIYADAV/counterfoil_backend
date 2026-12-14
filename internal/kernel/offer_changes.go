@@ -457,17 +457,21 @@ func (a *App) abandonChange(caseID, why string) {
 	if !ok {
 		return
 	}
-	step := changeStep(c)
-	if step == "" {
+	if factStr(c, "pending_action") == "" {
 		return
 	}
-	a.withdrawOpenApprovals(caseID, step, why)
+	// A revision of an envelope no longer live has no void step: the
+	// pending revision is still cleared.
+	step := changeStep(c)
+	if step != "" {
+		a.withdrawOpenApprovals(caseID, step, why)
+	}
 	a.revokeMandates(caseID, why)
 	a.dropPending(c)
-	_ = a.emit(core.Receipt{CaseID: caseID, StepID: step, Action: "case.updated", ActorType: "agent", ActorID: "kernel",
+	_ = a.emit(core.Receipt{CaseID: caseID, StepID: firstNonEmpty(step, "draft"), Action: "case.updated", ActorType: "agent", ActorID: "kernel",
 		Data: map[string]any{"facts": map[string]any{"pending_action": "", "void_step": "", "void_envelope": "", "correct_step": "", "revision_draft": ""},
 			"note": "the change was abandoned: " + why}})
-	if st := c.Steps[step]; st != nil && st.Status != core.StepDone && st.Status != core.StepSkipped {
+	if st := c.Steps[step]; step != "" && st != nil && st.Status != core.StepDone && st.Status != core.StepSkipped {
 		a.setStep(caseID, step, core.StepSkipped, "agent:kernel", false, "", why)
 	}
 }

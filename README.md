@@ -174,6 +174,32 @@ acknowledgement (default `claude-haiku-4-5` via `CFOIL_MODEL`), without the agen
 POSH/grievance text is routed only, sealed, and never reaches a model or the receipts
 (a hash stands in).
 
+## Integrations (Round 2)
+
+- **Bindings.** [integrations/bindings.json](integrations/bindings.json) maps each action
+  family (itsm, directory, cards, payroll, canary) to an adapter. Today every family is
+  bound to `standin`; pointing a family at a real system is a bindings change, not a code
+  change in the engine.
+- **Contracts.** Each adapter declares a contract in `integrations/contracts/` (actions,
+  write and identity fields, idempotency, read-back, evidence). The kernel refuses to
+  start when a binding names an adapter that is not registered, and `cfoil check`
+  checks a package's actions against the bindings.
+- **Stand-in vs real.** Darwinbox is TBO's system of record for people. Here it is a
+  stand-in served by `cfoil mocks` at `/darwinbox/` (POST, `api_key` header, errors as
+  `{"status":0}` inside HTTP 200, as Darwinbox's public docs describe; `/api/demo/*` and
+  `/_standin/quality` exist only in the stand-in). `cfoil serve` polls its delta feed
+  (every 5 minutes; 30 seconds under `demo`); each change becomes an event with a stable
+  key, so a re-delivered change is not ingested twice. A burst of more than 25 events is
+  held for a person to release. The poller's cursor follows the server's `updated_at`
+  and does not move when a poll fails.
+- **Demo clock.** `CFOIL_DEMO_DATE` (yyyy-mm-dd) sets "today" for the rules; otherwise
+  it is today in IST.
+- **Data file policy.** TBO's HR workbook is never committed or copied into this
+  repository (`*.xlsx` is gitignored) and tests use synthetic data only. Point
+  `CFOIL_HRIS_XLSX` at your local copy, and run
+  `go run ./cmd/cfoil hris-check` to see row counts, status counts and data-quality
+  findings (IDs only, no names or values).
+
 ## Status: what is real here, and what is not
 
 This is a hackathon prototype on synthetic data. Honestly separated:
@@ -223,7 +249,7 @@ We never claim "exactly once", "tamper-proof", "guaranteed" or "first".
 ## Repository map
 
 ```
-cmd/cfoil            the binary: demo | serve | signer | mocks | check | verify
+cmd/cfoil            the binary: demo | serve | signer | mocks | check | verify | hris-check
 cmd/cfoil-signer     the signer as its own binary        cmd/cfoil-mocks   the stand-ins
 cmd/verify-audit     the offline verifier
 internal/core        canonical JSON + hashing, JSONL stores, receipt chain, intent ledger
@@ -232,6 +258,8 @@ internal/kernel      policy gate & mandates, rules & clocks, dispatcher & read-b
                      the AI service (Gemini client, tool-calling loop, receipts)
 internal/webapp      the product surface (server-rendered; one CSS file; no JS framework)
 internal/mocksrv     TargetSys stand-ins with lie modes
+internal/hris        Darwinbox stand-in: xlsx reader, parsing, quality report, API
+internal/intake      HRIS events, stable keys, case IDs, poller + circuit breaker
 internal/signersrv   the key-holding process              internal/audit    the 10 checks
 extensions/          exits (19 steps) + onboarding (16, ships inactive)
 policy/ rules/       reserved floor; cited rule pack, users, synthetic employees

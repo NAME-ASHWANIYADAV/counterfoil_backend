@@ -6,6 +6,7 @@
 //	cfoil mocks             the target stand-ins
 //	cfoil check <dir>       the package admission check
 //	cfoil verify -dir <d>   the offline audit verifier
+//	cfoil hris-check <xlsx> data-quality summary of an HRIS workbook
 //
 // cmd/cfoil-signer, cmd/cfoil-mocks and cmd/verify-audit are thin wrappers
 // over the same roles, for running them as visibly separate binaries.
@@ -21,12 +22,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"counterfoil/internal/audit"
 	"counterfoil/internal/core"
+	"counterfoil/internal/hris"
 	"counterfoil/internal/kernel"
 	"counterfoil/internal/mocksrv"
 	"counterfoil/internal/signersrv"
@@ -58,6 +61,8 @@ func main() {
 		err = checkMain(args)
 	case "verify":
 		err = VerifyMain(args)
+	case "hris-check":
+		err = hrisCheckMain(args)
 	case "version":
 		fmt.Println("counterfoil 0.1.0 (prototype)")
 	default:
@@ -77,7 +82,8 @@ func usage() {
   cfoil signer  [-listen :7071] the separate signing process
   cfoil mocks   [-listen :7072] the target stand-ins
   cfoil check   <package dir>   admission check for a service package
-  cfoil verify  -dir export     offline audit verifier`)
+  cfoil verify  -dir export     offline audit verifier
+  cfoil hris-check [xlsx]       HRIS workbook summary (default $CFOIL_HRIS_XLSX)`)
 }
 
 func repoRoot() string {
@@ -119,7 +125,13 @@ func serveMain(args []string) error {
 	dataRoot := fs.String("data", "", "data directory (default <repo>/data)")
 	mocks := fs.String("mocks", "http://127.0.0.1:7072", "target stand-ins base URL")
 	signer := fs.String("signer", "http://127.0.0.1:7071", "signer base URL")
+	hrisURL := fs.String("hris", "http://127.0.0.1:7072/darwinbox", "HRIS API root (empty: no HRIS polling)")
+	hrisPoll := fs.Duration("hris-poll", 5*time.Minute, "HRIS poll interval")
 	_ = fs.Parse(args)
+	today, err := core.DemoToday()
+	if err != nil {
+		return fmt.Errorf("refusing to start: %w", err)
+	}
 	// Hosted platforms (Render, Railway, …) inject PORT and route external
 	// traffic to it; honour it unless -listen was set explicitly.
 	listenSet := false
@@ -143,6 +155,7 @@ func serveMain(args []string) error {
 	}
 	cfg := defaultCfg(root, *dataRoot)
 	cfg.MocksURL, cfg.SignerURL = *mocks, *signer
+	cfg.HRISURL, cfg.HRISKey, cfg.HRISPollEvery = *hrisURL, hrisAPIKey(), *hrisPoll
 	app, err := kernel.New(cfg)
 	if err != nil {
 		return err
@@ -152,7 +165,7 @@ func serveMain(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("cfoil serve: http://%s  (data %s)\n", *listen, cfg.DataDir)
+	fmt.Printf("cfoil serve: http://%s  (data %s, demo date %s)\n", *listen, cfg.DataDir, today.Format(time.DateOnly))
 	startKeepalive()
 	return http.ListenAndServe(*listen, web.Handler())
 }
@@ -233,8 +246,103 @@ func MocksMain(args []string) error {
 	if err != nil {
 		return err
 	}
+	mux := http.NewServeMux()
+	// The Darwinbox stand-in, mounted ahead of the other stand-ins.
+	assocs, quality := map[string]hris.Associate{}, []hris.Issue(nil)
+	if path := os.Getenv("CFOIL_HRIS_XLSX"); path != "" {
+		if assocs, quality, err = hris.LoadWorkbook(path); err != nil {
+			return fmt.Errorf("CFOIL_HRIS_XLSX: %w", err)
+		}
+		fmt.Printf("cfoil-mocks: Darwinbox stand-in seeded with %d associates (%d data-quality issues)\n", len(assocs), len(quality))
+	} else {
+		mux.HandleFunc("GET /darwinbox/_standin/quality", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"status":1,"data":[],"stand_in":true,"note":"no workbook configured"}`)
+		})
+		fmt.Println("cfoil-mocks: Darwinbox stand-in is empty (no workbook configured; set CFOIL_HRIS_XLSX)")
+	}
+	mux.Handle("/darwinbox/", hris.NewServer(hris.NewStore(assocs, nil), hrisAPIKey(), quality))
+	mux.Handle("/", s.Handler())
 	fmt.Printf("cfoil-mocks: http://%s  (the other teams' systems, stand-ins)\n", *listen)
-	return http.ListenAndServe(*listen, s.Handler())
+	return http.ListenAndServe(*listen, mux)
+}
+
+// hrisAPIKey is the Darwinbox stand-in's API key. The default is a
+// stand-in value only; it unlocks nothing real.
+func hrisAPIKey() string {
+	if k := os.Getenv("CFOIL_HRIS_API_KEY"); k != "" {
+		return k
+	}
+	return "standin-key"
+}
+
+// hrisCheckMain summarises an HRIS workbook: counts and data-quality
+// findings by column and problem. It prints IDs, never names or values.
+func hrisCheckMain(args []string) error {
+	path := os.Getenv("CFOIL_HRIS_XLSX")
+	if len(args) > 0 {
+		path = args[0]
+	}
+	if path == "" {
+		return fmt.Errorf("usage: cfoil hris-check <xlsx> (or set CFOIL_HRIS_XLSX)")
+	}
+	today, err := core.DemoToday()
+	if err != nil {
+		return err
+	}
+	_, rows, err := hris.ReadSheet(path, hris.MasterSheet)
+	if err != nil {
+		return err
+	}
+	assocs, issues, err := hris.LoadWorkbook(path)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("hris-check: %d rows, %d associates loaded\n", len(rows), len(assocs))
+
+	byStatus := map[string]int{}
+	missingDOB, leap := 0, 0
+	for _, a := range assocs {
+		byStatus[a.Status]++
+		if a.DOB.Month() == time.February && a.DOB.Day() == 29 {
+			leap++
+		}
+	}
+	for _, is := range issues {
+		if is.Column == hris.ColDOB && is.Problem == "missing" {
+			missingDOB++
+		}
+	}
+	fmt.Println("by status:")
+	for _, k := range sortedKeys(byStatus) {
+		fmt.Printf("  %-10s %d\n", k, byStatus[k])
+	}
+	fmt.Printf("missing date of birth: %d\n", missingDOB)
+	fmt.Printf("born on 29 February:   %d\n", leap)
+
+	groups := map[string]int{}
+	for _, is := range issues {
+		groups[is.Column+" | "+is.Problem]++
+	}
+	fmt.Printf("issues: %d\n", len(issues))
+	for _, k := range sortedKeys(groups) {
+		fmt.Printf("  %4d  %s\n", groups[k], k)
+	}
+	stale := hris.StaleReport(assocs, today)
+	fmt.Printf("stale or contradictory as of %s: %d\n", today.Format(time.DateOnly), len(stale))
+	for _, is := range stale {
+		fmt.Printf("  %s  %s\n", is.AssociateID, is.Problem)
+	}
+	return nil
+}
+
+func sortedKeys(m map[string]int) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func demoMain(args []string) error {
@@ -274,7 +382,7 @@ func demoMain(args []string) error {
 		port = p
 	}
 	fmt.Printf("demo: product  http://localhost:%s   stand-ins  http://localhost:7072\n", port)
-	return serveMain(nil)
+	return serveMain([]string{"-hris-poll", "30s"})
 }
 
 func waitUp(url string, d time.Duration) error {

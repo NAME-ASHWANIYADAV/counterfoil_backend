@@ -200,7 +200,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /directory/users", s.createAccount)
 	s.mux.HandleFunc("POST /directory/disable", s.setStatus("directory", "email", "disabled", nil))
 	s.mux.HandleFunc("POST /directory/account/disable", s.setStatus("directory", "email", "disabled", Record{"enabled": false}))
-	s.mux.HandleFunc("POST /directory/enable", s.setStatus("directory", "email", "enabled", Record{"enabled": true}))
+	// Enabling an account starts it with no revoked sessions on record.
+	s.mux.HandleFunc("POST /directory/enable", s.setStatus("directory", "email", "enabled", Record{"enabled": true, "sessions": "", "sessions_ref": ""}))
 	// Delete is soft, as in Entra: the account stays in deleted items.
 	s.mux.HandleFunc("POST /directory/delete", s.setStatus("directory", "email", "deleted", Record{"enabled": false}))
 	s.mux.HandleFunc("POST /cards/revoke", s.setStatus("cards", "card_id", "revoked", nil))

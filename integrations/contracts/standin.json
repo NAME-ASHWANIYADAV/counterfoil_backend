@@ -131,7 +131,7 @@
       "read_back": "state_probe",
       "evidence": "attributed",
       "lag_seconds": 0,
-      "params": {"path": "/directory/sessions/revoke", "collection": "directory/users", "probe": "/directory/users/{field}", "probe_field": "email", "probe_key": "sessions", "probe_status": "revoked", "probe_ref_key": "sessions_ref"}
+      "params": {"path": "/directory/sessions/revoke", "collection": "directory/users", "probe": "/directory/users/{field}", "probe_field": "email", "probe_key": "sessions", "probe_status": "revoked", "probe_ref_key": "sessions_ref", "probe_attributed_only": "true"}
     },
     "payroll.stage": {
       "identity_fields": [],

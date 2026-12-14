@@ -261,3 +261,51 @@ func writeFile(t *testing.T, p, body string) {
 		t.Fatal(err)
 	}
 }
+
+// An earlier revoke (a rehire's previous exit) must not satisfy a new
+// revoke's read-back: the sessions are revoked, the account re-enabled,
+// and a new revoke whose send never lands is not reported applied.
+func TestOldSessionRevokeDoesNotSatisfyNewOne(t *testing.T) {
+	a, srv := newTestApp(t)
+	emp, _ := a.Employee(exitEmp)
+	c1 := openTestCase(t, a, "EXIT-OLD", "exits", exitEmp)
+	rev, _ := a.stepDef(c1.ID, "revoke_sessions")
+	a.runEffect(c1, rev)
+	if s := caseStepStatus(mustCase(t, a, c1.ID), "revoke_sessions"); s != core.StepDone {
+		t.Fatalf("first revoke = %s", s)
+	}
+	if code := mockPost(t, srv, "/directory/enable", map[string]any{"email": emp.Email}); code != 200 {
+		t.Fatalf("re-enable: %d", code)
+	}
+	if rec, _ := a.mockGet("/directory/users/" + emp.Email); rec["sessions"] == "revoked" {
+		t.Fatalf("re-enabled account still shows sessions revoked: %v", rec)
+	}
+	inj, _ := a.Fault("standin")
+	if err := inj.Set(fault.Fault{Mode: fault.FakeSuccessNoSend, Remaining: 1}); err != nil {
+		t.Fatal(err)
+	}
+	c2 := openTestCase(t, a, "EXIT-NEW", "exits", exitEmp)
+	rev2, _ := a.stepDef(c2.ID, "revoke_sessions")
+	a.runEffect(c2, rev2)
+	if s := caseStepStatus(mustCase(t, a, c2.ID), "revoke_sessions"); s == core.StepDone {
+		t.Fatal("a revoke that never landed was reported applied")
+	}
+}
+
+// The read-back of a revoke counts only the record carrying this
+// intent's own reference: a stale "revoked" with another reference is not
+// evidence.
+func TestSessionRevokeReadBackNeedsOurRef(t *testing.T) {
+	a, _ := newTestApp(t)
+	c1 := openTestCase(t, a, "EXIT-OLD2", "exits", exitEmp)
+	rev, _ := a.stepDef(c1.ID, "revoke_sessions")
+	a.runEffect(c1, rev)
+	inj, _ := a.Fault("standin")
+	_ = inj.Set(fault.Fault{Mode: fault.FakeSuccessNoSend, Remaining: 1})
+	c2 := openTestCase(t, a, "EXIT-NEW2", "exits", exitEmp)
+	rev2, _ := a.stepDef(c2.ID, "revoke_sessions")
+	a.runEffect(c2, rev2)
+	if s := caseStepStatus(mustCase(t, a, c2.ID), "revoke_sessions"); s == core.StepDone {
+		t.Fatal("an old revoke with another reference satisfied the new read-back")
+	}
+}

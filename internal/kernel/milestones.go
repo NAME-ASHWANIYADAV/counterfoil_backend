@@ -798,7 +798,7 @@ func (a *App) applyMilestone(r core.Receipt) {
 		return
 	case "milestone.template.published":
 		if t, ok := asJSON[MilestoneTemplate](r.Data["template"]); ok {
-			a.msTemplates[t.Key] = append(a.msTemplates[t.Key], t)
+			a.noteGreetingLocked(t, true)
 		}
 		return
 	case "milestone.noted":

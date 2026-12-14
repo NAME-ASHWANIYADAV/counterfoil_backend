@@ -41,11 +41,11 @@
   {{end}}
 
   <div class="card tight">
-    <div class="hd"><h2>Greetings</h2><span class="note">day and month only; a published version is in force for the next day's run</span></div>
+    <div class="hd"><h2>Greetings</h2><span class="note">day and month only; a new version is proposed here and in force once HR Admin confirms it</span></div>
     <table class="t"><tr><th>Event</th><th>Version</th><th>Subject and line</th></tr>
     {{range $d.Templates}}<tr><td class="mono">{{.Key}}</td><td>v{{.Version}}</td><td><b>{{.Subject}}</b><div class="note">{{.Line}}</div>
       {{if $edit}}<form method="post" action="/rules/template"><input type="hidden" name="key" value="{{.Key}}">
-        <input name="subject" value="{{.Subject}}" size="40"> <input name="line" value="{{.Line}}" size="60"> <button class="btn sm">Publish a new version</button></form>{{end}}</td></tr>{{end}}
+        <input name="subject" value="{{.Subject}}" size="40"> <input name="line" value="{{.Line}}" size="60"> <button class="btn sm">Propose a new version</button></form>{{end}}</td></tr>{{end}}
     </table>
   </div>
   {{if $edit}}

@@ -91,6 +91,7 @@ type App struct {
 	activeVer   map[string]int
 	prevActive  map[string][]int
 	changes     map[string]*Change
+	changeMu    sync.Mutex                    // one confirmation at a time
 	approvers   atomic.Pointer[ApproverRules] // rules/approvers.json (G2)
 	allowlist   atomic.Pointer[Allowlist]     // rules/allowlist.json (O2)
 	schedDone   map[string]bool               // package|date schedules scanned (memory)

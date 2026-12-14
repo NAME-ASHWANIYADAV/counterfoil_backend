@@ -85,8 +85,17 @@ func TestRuleEditorTemplatesAndOptOut(t *testing.T) {
 		t.Fatal("no greetings")
 	}
 	postForm(s, dev, "/rules/template", url.Values{"key": {tm[0].Key}, "subject": {"Happy day, {first_name}"}, "line": {"Warm wishes from all of us, {first_name}."}})
+	// A greeting edit is a proposal: not in force until HR Admin confirms.
+	if got := app.MilestoneTemplates()[0]; got.Version != tm[0].Version {
+		t.Fatal("a greeting edit went live with one person")
+	}
+	ch := app.Changes()[0]
+	if ch.Kind != "greeting" || ch.Target != tm[0].Key {
+		t.Fatalf("change = %+v", ch)
+	}
+	postForm(s, signIn(t, s, "meera"), "/rules/confirm", url.Values{"id": {ch.ID}, "hash": {ch.Hash}, "pin": {"5529"}})
 	if got := app.MilestoneTemplates()[0]; got.Version != tm[0].Version+1 {
-		t.Fatalf("greeting version = %d (%s)", got.Version, get(s, dev, "/rules").Body.String()[:0])
+		t.Fatalf("greeting version = %d after confirmation", got.Version)
 	}
 	if rec := postForm(s, dev, "/rules/optout", url.Values{"associate_id": {"90001"}, "event_type": {"birthday"}, "opt_out": {"1"}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("opt-out = %d", rec.Code)

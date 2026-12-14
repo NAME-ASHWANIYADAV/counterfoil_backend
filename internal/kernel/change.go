@@ -23,12 +23,14 @@ import (
 // the same two-person rule. Everything is receipted, so a restart rebuilds
 // every version, proposal and activation from the chain.
 
-// Change is one proposed or activated edit.
+// Change is one proposed or activated edit. Kind is rules, package or
+// greeting (a milestone greeting, target its event key).
 type Change struct {
 	ID         string    `json:"id"`
 	Kind       string    `json:"kind"`   // rules | package
 	Target     string    `json:"target"` // a rule set (RuleSets) or a package name
 	Version    int       `json:"version"`
+	Base       int       `json:"base"`             // the version in force when proposed; it must still be in force when confirmed
 	Hash       string    `json:"hash"`             // what the checker confirms
 	Doc        string    `json:"doc,omitempty"`    // the full new document
 	Retire     bool      `json:"retire,omitempty"` // a new package's rollback: no earlier version, so it stops
@@ -132,6 +134,11 @@ func (a *App) loadVersions() error {
 		a.versions[verKey("rules", name)] = []docVersion{{Version: 1, Hash: h, Doc: string(b), parsed: v}}
 		a.activeVer[verKey("rules", name)] = 1
 		rs.install(a, v)
+	}
+	for _, vs := range a.msTemplates {
+		for _, t := range vs {
+			a.noteGreetingLocked(t, false)
+		}
 	}
 	for name, p := range a.packages {
 		b, _ := json.MarshalIndent(p.Manifest, "", "  ")
@@ -255,7 +262,7 @@ func (a *App) ProposeRollback(maker, kind, target string) (*Change, error) {
 		if kind != "package" {
 			return nil, a.refuseChange(maker, what, "no earlier version to roll back to")
 		}
-		ch := &Change{Kind: kind, Target: target, Retire: true, RollbackTo: 0,
+		ch := &Change{Kind: kind, Target: target, Retire: true, RollbackTo: 0, Base: cur,
 			Hash: core.MustHashCanon(map[string]any{"retire": what, "from_version": cur}),
 			Diff: []string{fmt.Sprintf("retire %s version %d: no new case opens; running cases keep their version", target, cur)}}
 		ch.Maker = maker
@@ -283,14 +290,20 @@ func (a *App) buildChange(kind, target string, doc []byte) (*Change, error) {
 	key := verKey(kind, target)
 	a.mu.Lock()
 	cur, _ := a.versionLocked(key, a.activeVer[key])
+	base := a.activeVer[key]
 	next := len(a.versions[key]) + 1
+	for _, v := range a.versions[key] {
+		if v.Version >= next {
+			next = v.Version + 1
+		}
+	}
 	for _, c := range a.changes {
-		if c.Status == "proposed" && verKey(c.Kind, c.Target) == key && c.Version >= next {
+		if verKey(c.Kind, c.Target) == key && c.Version >= next {
 			next = c.Version + 1
 		}
 	}
 	a.mu.Unlock()
-	ch := &Change{Kind: kind, Target: target, Version: next, Doc: string(doc)}
+	ch := &Change{Kind: kind, Target: target, Version: next, Base: base, Doc: string(doc)}
 	switch kind {
 	case "rules":
 		rs, ok := ruleSets[target]
@@ -342,6 +355,25 @@ func (a *App) buildChange(kind, target string, doc []byte) (*Change, error) {
 		}
 		ch.Diff = manifestDiff(old, &m)
 		ch.DryRun = a.packageDryRun(&m)
+	case "greeting":
+		if base == 0 {
+			return nil, fmt.Errorf("unknown greeting %q", target)
+		}
+		var g struct {
+			Subject string `json:"subject"`
+			Line    string `json:"line"`
+		}
+		if err := json.Unmarshal(doc, &g); err != nil {
+			return nil, fmt.Errorf("greeting: %w", err)
+		}
+		if err := checkTemplate(target, g.Subject, g.Line); err != nil {
+			return nil, err
+		}
+		b, _ := json.Marshal(g)
+		ch.Doc = string(b)
+		ch.Hash, _ = docHash(b)
+		ch.Diff = jsonDiff(cur.Doc, ch.Doc)
+		ch.DryRun = []string{fmt.Sprintf("the next milestone run uses %s version %d; a run already started keeps the version it started with", target, ch.Version)}
 	default:
 		return nil, fmt.Errorf("unknown change kind %q", kind)
 	}
@@ -359,6 +391,9 @@ func (a *App) buildChange(kind, target string, doc []byte) (*Change, error) {
 // ConfirmChange activates a proposal: the checker is HR Admin, not the
 // maker, re-enters their PIN, and confirms the exact hash proposed.
 func (a *App) ConfirmChange(id, checker, pin, hash string) error {
+	// One confirmation at a time, so two cannot both pass the base check.
+	a.changeMu.Lock()
+	defer a.changeMu.Unlock()
 	ch, ok := a.Change(id)
 	if !ok {
 		return fmt.Errorf("unknown change %s", id)
@@ -376,6 +411,12 @@ func (a *App) ConfirmChange(id, checker, pin, hash string) error {
 		return a.refuseChange(checker, what, "PIN does not match")
 	case hash != ch.Hash:
 		return a.refuseChange(checker, what, "the hash confirmed is not the hash proposed")
+	}
+	a.mu.Lock()
+	now := a.activeVer[verKey(ch.Kind, ch.Target)]
+	a.mu.Unlock()
+	if now != ch.Base {
+		return a.refuseChange(checker, what, fmt.Sprintf("proposed on version %d, but version %d is now in force: propose it again", ch.Base, now))
 	}
 	return a.emit(core.Receipt{Action: "change.activated", ActorType: "human", ActorID: checker,
 		Data: map[string]any{"change_id": id, "kind": ch.Kind, "target": ch.Target, "version": ch.Version,
@@ -399,8 +440,11 @@ func (a *App) applyChange(r core.Receipt) {
 			return
 		}
 		key := verKey(ch.Kind, ch.Target)
+		if a.activeVer[key] != ch.Base {
+			return // based on a version no longer in force (ConfirmChange refuses this)
+		}
 		for _, c := range a.changes {
-			if c.Status == "active" && verKey(c.Kind, c.Target) == key {
+			if c != ch && verKey(c.Kind, c.Target) == key && (c.Status == "active" || c.Status == "proposed") {
 				c.Status = "superseded"
 			}
 		}
@@ -413,6 +457,13 @@ func (a *App) applyChange(r core.Receipt) {
 			a.prevActive[key] = p[:len(p)-1]
 		case !ch.Retire && a.activeVer[key] > 0:
 			a.prevActive[key] = append(p, a.activeVer[key])
+		}
+		if ch.Kind == "greeting" {
+			var g struct{ Subject, Line string }
+			if json.Unmarshal([]byte(ch.Doc), &g) == nil {
+				a.noteGreetingLocked(MilestoneTemplate{Key: ch.Target, Version: ch.Version, Subject: g.Subject, Line: g.Line}, true)
+			}
+			return
 		}
 		if ch.Retire {
 			a.activeVer[key] = 0
@@ -819,4 +870,23 @@ func (a *App) ActivePackageVersion(name string) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.activeVer[verKey("package", name)]
+}
+
+// noteGreetingLocked records a greeting version as a change-control
+// version (and, when add is set, as the greeting in force). Called with
+// a.mu held, or before replay.
+func (a *App) noteGreetingLocked(t MilestoneTemplate, add bool) {
+	if add {
+		a.msTemplates[t.Key] = append(a.msTemplates[t.Key], t)
+	}
+	key := verKey("greeting", t.Key)
+	b, _ := json.Marshal(struct {
+		Subject string `json:"subject"`
+		Line    string `json:"line"`
+	}{t.Subject, t.Line})
+	h, _ := docHash(b)
+	a.versions[key] = append(a.versions[key], docVersion{Version: t.Version, Hash: h, Doc: string(b), parsed: t})
+	if t.Version > a.activeVer[key] {
+		a.activeVer[key] = t.Version
+	}
 }

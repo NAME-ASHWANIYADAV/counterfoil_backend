@@ -109,10 +109,13 @@ func (s *Server) rulesTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := r.FormValue("key")
-	if v, err := s.app.PublishMilestoneTemplate(u.ID, key, r.FormValue("subject"), r.FormValue("line")); err != nil {
+	doc, _ := json.Marshal(map[string]string{"subject": r.FormValue("subject"), "line": r.FormValue("line")})
+	// A greeting edit is a change like any other: in force only once HR
+	// Admin (not the maker) confirms its hash.
+	if ch, err := s.app.ProposeChange(u.ID, "greeting", key, doc); err != nil {
 		s.setFlash(r, err.Error())
 	} else {
-		s.setFlash(r, "greeting "+key+" version "+itoa(v)+" is in force; a day's run keeps the version it started with")
+		s.setFlash(r, ch.ID+" proposed: greeting "+key+" version "+itoa(ch.Version)+". A second person (HR Admin) confirms its hash.")
 	}
 	http.Redirect(w, r, "/rules", http.StatusSeeOther)
 }

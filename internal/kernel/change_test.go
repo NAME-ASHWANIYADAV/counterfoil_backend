@@ -184,3 +184,80 @@ func TestRuleEditSurvivesRestart(t *testing.T) {
 		t.Fatalf("31 Dec working = %v (%s)", ok, why)
 	}
 }
+
+// A greeting edit is a change like any other: it is in force only once a
+// second person (HR Admin, not the maker) confirms its hash.
+func TestGreetingEditNeedsTwoPeople(t *testing.T) {
+	a, _ := newTestApp(t)
+	tm := a.MilestoneTemplates()[0]
+	doc := `{"subject": "Happy day, {first_name}", "line": "Warm wishes from all of us, {first_name}."}`
+	if _, err := a.ProposeChange("dev", "greeting", tm.Key, []byte(`{"subject": "Born in {birth_year}", "line": ""}`)); err == nil {
+		t.Fatal("proposed a greeting naming a birth year")
+	}
+	ch, err := a.ProposeChange("dev", "greeting", tm.Key, []byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := a.MilestoneTemplates()[0]; got.Version != tm.Version {
+		t.Fatal("a proposed greeting is in force before it is confirmed")
+	}
+	if err := a.ConfirmChange(ch.ID, "dev", "4418", ch.Hash); err == nil {
+		t.Fatal("the maker confirmed their own greeting")
+	}
+	if err := a.ConfirmChange(ch.ID, "meera", "5529", ch.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.MilestoneTemplates()[0]; got.Version != tm.Version+1 || got.Subject != "Happy day, {first_name}" {
+		t.Fatalf("greeting after confirmation = %+v", got)
+	}
+}
+
+// Every proposal records the version it was based on. Once one proposal
+// for a target goes live, its open siblings are superseded and can no
+// longer be confirmed: a later confirmation never silently overwrites or
+// rolls back the other.
+func TestChangeOnAStaleBaseRefused(t *testing.T) {
+	a, _ := newTestApp(t)
+	first, err := a.ProposeChange("dev", "rules", "escalation", []byte(escV2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := strings.Replace(escV2, `"board_after": 4`, `"board_after": 5`, 1)
+	second, err := a.ProposeChange("dev", "rules", "escalation", []byte(other))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Base != 1 || second.Base != 1 {
+		t.Fatalf("bases = %d, %d; want 1", first.Base, second.Base)
+	}
+	if err := a.ConfirmChange(first.ID, "meera", "5529", first.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if ch, _ := a.Change(second.ID); ch.Status != "superseded" {
+		t.Fatalf("sibling status = %s, want superseded", ch.Status)
+	}
+	if err := a.ConfirmChange(second.ID, "meera", "5529", second.Hash); err == nil {
+		t.Fatal("confirmed a proposal based on a version no longer in force")
+	}
+	if a.Escalation().BoardAfter != 4 {
+		t.Fatalf("board_after = %d, want 4", a.Escalation().BoardAfter)
+	}
+	// A rollback proposed on version 2 cannot land once version 2 is gone.
+	rb, err := a.ProposeRollback("dev", "rules", "escalation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rb.Base != 2 {
+		t.Fatalf("rollback base = %d", rb.Base)
+	}
+	third := proposeAndConfirm(t, a, "rules", "escalation", other)
+	if third.Base != 2 {
+		t.Fatalf("third base = %d", third.Base)
+	}
+	if err := a.ConfirmChange(rb.ID, "meera", "5529", rb.Hash); err == nil {
+		t.Fatal("a stale rollback was confirmed")
+	}
+	if a.Escalation().BoardAfter != 5 {
+		t.Fatal("the stale rollback changed the ladder")
+	}
+}

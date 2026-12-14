@@ -245,3 +245,54 @@ func (a *App) getEnvelope(id string) (adapters.Record, error) {
 	defer cancel()
 	return g.Get(ctx, esignAction, id)
 }
+
+// Sweep timings (spec §5B step 4, B2, B10).
+const (
+	esignSweepEvery = 20 * time.Minute // how often envelopes awaiting signature are swept
+	esignPollMin    = 15 * time.Minute // at most one read per envelope in this window
+)
+
+// esignSweep runs on the tick. Every 20 minutes it reads back each
+// envelope still awaiting signature, skipping any envelope read (by a
+// sweep or after a webhook) in the last 15 minutes. Both times come from
+// receipts, so a restart neither sweeps nor polls early.
+func (a *App) esignSweep() {
+	var awaiting []*core.Case
+	for _, c := range a.Cases() {
+		if c.Package == "offers" && c.Status == core.CaseOpen && factStr(c, "envelope_id") != "" &&
+			c.Steps["signature"] != nil && c.Steps["signature"].Status == core.StepRunning {
+			awaiting = append(awaiting, c)
+		}
+	}
+	if len(awaiting) == 0 {
+		return
+	}
+	now := a.now()
+	a.mu.Lock()
+	due := a.esignSwept.IsZero() || now.Sub(a.esignSwept) >= esignSweepEvery
+	a.mu.Unlock()
+	if !due {
+		return
+	}
+	_ = a.emit(core.Receipt{Action: "esign.sweep", ActorType: "system", ActorID: "scheduler",
+		Data: map[string]any{"at": now.UTC().Format(time.RFC3339Nano), "awaiting": len(awaiting),
+			"rule": "every 20 minutes; at most one read per envelope per 15 minutes"}})
+	for _, c := range awaiting {
+		a.sweepRead(c.ID, factStr(c, "envelope_id"), now)
+	}
+}
+
+// sweepRead reads one envelope unless it was read in the last 15 minutes.
+// The check is made under the same lock as webhook reads, so a webhook
+// and a sweep never both poll inside the window.
+func (a *App) sweepRead(caseID, env string, now time.Time) {
+	a.esignMu.Lock()
+	defer a.esignMu.Unlock()
+	a.mu.Lock()
+	last := a.esignRead[env]
+	a.mu.Unlock()
+	if !last.IsZero() && now.Sub(last) < esignPollMin {
+		return
+	}
+	a.readEnvelopeLocked(caseID, "sweep")
+}

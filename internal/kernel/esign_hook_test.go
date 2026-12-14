@@ -25,6 +25,11 @@ type hookEnv struct {
 // kernel's hook handler, signed with a test key.
 func newHookEnv(t *testing.T) *hookEnv {
 	t.Helper()
+	return newHookEnvWith(t)
+}
+
+func newHookEnvWith(t *testing.T, opts ...func(*Config)) *hookEnv {
+	t.Helper()
 	t.Setenv("CFOIL_DEMO_DATE", "2026-12-15")
 	ms, err := mocksrv.New(t.TempDir(), filepath.Join("..", "..", "rules", "employees.json"))
 	if err != nil {
@@ -32,7 +37,7 @@ func newHookEnv(t *testing.T) *hookEnv {
 	}
 	msrv := httptest.NewServer(ms.Handler())
 	t.Cleanup(msrv.Close)
-	a, _ := newTestApp(t, func(c *Config) { c.MocksURL = msrv.URL; c.ConnectHMAC = testConnectKey })
+	a, _ := newTestApp(t, append([]func(*Config){func(c *Config) { c.MocksURL = msrv.URL; c.ConnectHMAC = testConnectKey }}, opts...)...)
 	if err := a.Activate("offers", "meera", "dev"); err != nil {
 		t.Fatal(err)
 	}

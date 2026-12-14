@@ -121,9 +121,11 @@ type App struct {
 	inflight   map[string]bool
 	reconTried map[string]time.Time // last tick reconciliation per intent key
 
-	esignMu      sync.Mutex      // serialises webhook handling and envelope reads
-	esignSeen    map[string]bool // webhook keys already receipted (rebuilt on replay)
-	esignRefused map[string]bool // refused webhook bodies by hash (memory)
+	esignMu      sync.Mutex           // serialises webhook handling and envelope reads
+	esignSeen    map[string]bool      // webhook keys already receipted (rebuilt on replay)
+	esignRefused map[string]bool      // refused webhook bodies by hash (memory)
+	esignSwept   time.Time            // last sweep (rebuilt from esign.sweep receipts)
+	esignRead    map[string]time.Time // last read per envelope id (rebuilt from esign.envelope.read)
 }
 
 type ChatMsg struct {
@@ -189,7 +191,7 @@ func New(cfg Config) (*App, error) {
 		counters: map[string]int{}, chatLog: map[string][]ChatMsg{},
 		hrisSeen: map[string]bool{}, timers: map[string]*Timer{},
 		acked: map[string]bool{}, hrisApplied: map[string]bool{},
-		esignSeen: map[string]bool{}, esignRefused: map[string]bool{},
+		esignSeen: map[string]bool{}, esignRefused: map[string]bool{}, esignRead: map[string]time.Time{},
 	}
 	a.docs = DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
 	a.router = NewRouter(a)
@@ -538,6 +540,14 @@ func (a *App) apply(r core.Receipt) {
 		a.applyReleased(d)
 	case "esign.webhook.received":
 		a.esignSeen[str(d, "key")] = true
+	case "esign.sweep":
+		if t, err := time.Parse(time.RFC3339Nano, str(d, "at")); err == nil {
+			a.esignSwept = t
+		}
+	case "esign.envelope.read":
+		if t, err := time.Parse(time.RFC3339Nano, str(d, "at")); err == nil {
+			a.esignRead[str(d, "envelope_id")] = t
+		}
 	case "killswitch.set":
 		on, _ := d["on"].(bool)
 		a.kill = KillSwitch{On: on, Scope: str(d, "scope"), By: r.ActorID, At: r.TS}

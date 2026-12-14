@@ -99,8 +99,15 @@ func (a *App) ladderStart(due string) time.Time {
 }
 
 // ensureAdminTask gives Admin a task for the row, once. Its escalation
-// ladder starts at the row's due date.
+// ladder starts at the row's due date. The check and the creation hold
+// workMu together: the tick and an effect's own Evaluate can check the row
+// at once, and each would otherwise add a task.
 func (a *App) ensureAdminTask(c *core.Case, def StepDef) {
+	a.workMu.Lock()
+	defer a.workMu.Unlock()
+	if !a.mayStartWork(c.ID) {
+		return
+	}
 	if _, ok := a.adminTask(c.ID); ok {
 		return
 	}

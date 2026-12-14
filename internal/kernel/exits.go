@@ -554,6 +554,17 @@ func (a *App) applyRevoked(c *core.Case, ev joinerEvent) {
 	if s := caseStepStatus(c, "disable"); s == core.StepDone || s == core.StepRunning {
 		a.openCaseInDoubt(c.ID, "the resignation was revoked after the account was disabled: Counterfoil does not re-enable it; re-enabling needs HR approval")
 	}
+	// From here no new task or approval opens on the case, so the sweep
+	// below sees all of them (a step started on another goroutine either
+	// finished creating its work first, or creates none).
+	a.workMu.Lock()
+	a.stopping[c.ID] = true
+	a.workMu.Unlock()
+	defer func() {
+		a.workMu.Lock()
+		delete(a.stopping, c.ID) // the case is closed by then
+		a.workMu.Unlock()
+	}()
 	a.mu.Lock()
 	var aps []core.Approval
 	for _, ap := range a.approvals {

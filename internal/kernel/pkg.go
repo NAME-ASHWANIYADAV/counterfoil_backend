@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -272,7 +273,7 @@ func (a *App) Packages() []*Package {
 	defer a.mu.Unlock()
 	out := make([]*Package, 0, len(a.packages))
 	for _, p := range a.packages {
-		out = append(out, p)
+		out = append(out, clonePackage(p))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Manifest.Name < out[j].Manifest.Name })
 	return out
@@ -282,7 +283,18 @@ func (a *App) PackageByName(name string) (*Package, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	p, ok := a.packages[name]
-	return p, ok
+	if !ok {
+		return nil, false
+	}
+	return clonePackage(p), true
+}
+
+// clonePackage copies a package's activation state, which replay changes
+// under a.mu; the manifest is read-only once loaded. Call it with a.mu held.
+func clonePackage(p *Package) *Package {
+	cp := *p
+	cp.ActivatedBy = slices.Clone(p.ActivatedBy)
+	return &cp
 }
 
 // RunCheck runs the admission check on a loaded package and receipts the result.

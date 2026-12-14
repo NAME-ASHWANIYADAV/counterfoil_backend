@@ -259,6 +259,26 @@ func actorID(actor string) string {
 	return strings.TrimPrefix(actor, "agent:")
 }
 
+// mayStartWork reports whether new work may open on the case: it is open
+// and not being cancelled. Call it with workMu held.
+func (a *App) mayStartWork(caseID string) bool {
+	if a.stopping[caseID] {
+		return false
+	}
+	c, ok := a.Case(caseID)
+	return ok && c.Status == core.CaseOpen
+}
+
+// stepIs is the step's live status, "" when the case has no such step.
+func (a *App) stepIs(caseID, stepID string) core.StepStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if c := a.cases[caseID]; c != nil && c.Steps[stepID] != nil {
+		return c.Steps[stepID].Status
+	}
+	return ""
+}
+
 func (a *App) markStepDone(caseID string, def StepDef, actor string, humanTouch bool, evidence, note string) {
 	a.setStep(caseID, def.ID, core.StepDone, actor, humanTouch, evidence, note)
 	a.Evaluate(caseID)
@@ -287,6 +307,11 @@ func (a *App) startStep(c *core.Case, def StepDef) {
 // ---------------------------------------------------------------- approvals
 
 func (a *App) createApproval(c *core.Case, def StepDef) {
+	a.workMu.Lock()
+	defer a.workMu.Unlock()
+	if !a.mayStartWork(c.ID) {
+		return
+	}
 	emp, _ := a.Employee(c.EmployeeID)
 	rdef, _ := a.ReservedByID(def.Reserved)
 	approver := a.resolveApprover(emp, rdef)
@@ -559,6 +584,13 @@ func (a *App) mustStepDef(caseID, stepID string) StepDef {
 // ---------------------------------------------------------------- tasks
 
 func (a *App) createTask(c *core.Case, def StepDef) {
+	a.workMu.Lock()
+	defer a.workMu.Unlock()
+	// Two passes of Evaluate can both see the step pending: only the first
+	// creates its task (and moves the step on to waiting).
+	if st := a.stepIs(c.ID, def.ID); !a.mayStartWork(c.ID) || (st != "" && st != core.StepPending) {
+		return
+	}
 	emp, _ := a.Employee(c.EmployeeID)
 	t := core.Task{
 		ID: fmt.Sprintf("TK-%04d", a.next("task")), CaseID: c.ID, StepID: def.ID,

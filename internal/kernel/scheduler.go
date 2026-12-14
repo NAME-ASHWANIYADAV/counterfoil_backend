@@ -72,7 +72,11 @@ func (a *App) SetTimer(t Timer) error {
 // CancelTimer stops a timer that has not fired.
 func (a *App) CancelTimer(id, reason string) error {
 	a.mu.Lock()
-	t, ok := a.timers[id]
+	var t Timer
+	live, ok := a.timers[id]
+	if ok {
+		t = *live // read under the lock; replay changes the live timer
+	}
 	a.mu.Unlock()
 	if !ok || t.Status != TimerSet {
 		return nil

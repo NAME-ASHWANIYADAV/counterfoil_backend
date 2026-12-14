@@ -153,13 +153,18 @@ func TestExitRevokeRowDoneByAdmin(t *testing.T) {
 		t.Fatalf("card_check = %s, want running", s)
 	}
 	var task *core.Task
+	n := 0
 	for _, tk := range e.a.TasksFor("admin", "") {
 		if tk.CaseID == e.caseID && tk.StepID == "card_check" {
 			task = tk
+			n++
 		}
 	}
 	if task == nil {
 		t.Fatal("no Admin task for the Revoke row")
+	}
+	if n != 1 {
+		t.Fatalf("Admin has %d tasks for the Revoke row, want 1", n)
 	}
 	adminEdits(t, e.srv, row["id"].(string), map[string]any{"status": "Done", "done_by": "Admin desk"})
 	e.a.Tick()

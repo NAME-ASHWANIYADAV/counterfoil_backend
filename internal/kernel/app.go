@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -126,9 +128,15 @@ type App struct {
 	inflight   map[string]bool
 	reconTried map[string]time.Time // last tick reconciliation per intent key
 
-	esignMu     sync.Mutex           // serialises webhook handling and envelope reads
-	docMu       sync.Mutex           // one signed-document download at a time
-	contactMu   sync.Mutex           // an address's owner check and its append to the contacts store, together
+	esignMu   sync.Mutex // serialises webhook handling and envelope reads
+	docMu     sync.Mutex // one signed-document download at a time
+	contactMu sync.Mutex // an address's owner check and its append to the contacts store, together
+	// workMu serialises creating a case's open work (tasks, approvals) with
+	// a revoke's sweep of it: the engine starts steps from several
+	// goroutines (the tick, an effect's own Evaluate), so a check-then-create
+	// must not interleave with another or with the sweep.
+	workMu      sync.Mutex
+	stopping    map[string]bool      // cases whose open work is being cancelled; no new work starts (under workMu)
 	esignSeen   map[string]bool      // webhook keys already receipted (rebuilt on replay)
 	refusedWin  time.Time            // start of the current refusal window (memory)
 	refusedLeft int                  // refusals in that window not yet receipted
@@ -222,7 +230,7 @@ func New(cfg Config) (*App, error) {
 		acked: map[string]bool{}, hrisApplied: map[string]bool{},
 		esignSeen: map[string]bool{}, esignRead: map[string]time.Time{},
 		msDays: map[string]*msDay{}, msKeys: map[string]string{}, msOptOut: map[string]bool{},
-		msTemplates: map[string][]MilestoneTemplate{},
+		msTemplates: map[string][]MilestoneTemplate{}, stopping: map[string]bool{},
 	}
 	a.docs = DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
 	a.signed = DocStore{Dir: filepath.Join(cfg.DataDir, "documents", "signed"), Ext: ".pdf"}
@@ -735,8 +743,7 @@ func (a *App) Case(id string) (*core.Case, bool) {
 	if !ok {
 		return nil, false
 	}
-	cp := *c
-	return &cp, true
+	return cloneCase(c), true
 }
 
 func (a *App) Cases() []*core.Case {
@@ -747,8 +754,7 @@ func (a *App) Cases() []*core.Case {
 		if strings.HasPrefix(c.ID, "CANARY") {
 			continue
 		}
-		cp := *c
-		out = append(out, &cp)
+		out = append(out, cloneCase(c))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].OpenedAt.After(out[j].OpenedAt) })
 	return out
@@ -759,14 +765,12 @@ func (a *App) CaseForEmployee(empID string) (*core.Case, bool) {
 	defer a.mu.Unlock()
 	for _, c := range a.cases {
 		if c.EmployeeID == empID && c.Status == core.CaseOpen {
-			cp := *c
-			return &cp, true
+			return cloneCase(c), true
 		}
 	}
 	for _, c := range a.cases {
 		if c.EmployeeID == empID {
-			cp := *c
-			return &cp, true
+			return cloneCase(c), true
 		}
 	}
 	return nil, false
@@ -778,8 +782,7 @@ func (a *App) ApprovalsFor(userID string) []*core.Approval {
 	var out []*core.Approval
 	for _, ap := range a.approvals {
 		if ap.ApproverID == userID {
-			cp := *ap
-			out = append(out, &cp)
+			out = append(out, cloneApproval(ap))
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
@@ -793,8 +796,7 @@ func (a *App) Approval(id string) (*core.Approval, bool) {
 	if !ok {
 		return nil, false
 	}
-	cp := *ap
-	return &cp, true
+	return cloneApproval(ap), true
 }
 
 func (a *App) InDoubt(openOnly bool) []*core.InDoubtItem {
@@ -806,6 +808,7 @@ func (a *App) InDoubt(openOnly bool) []*core.InDoubtItem {
 			continue
 		}
 		cp := *it
+		cp.Evidence = slices.Clone(it.Evidence)
 		out = append(out, &cp)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
@@ -836,6 +839,7 @@ func (a *App) ObligationsFor(caseID string) []*core.Obligation {
 	for _, ob := range a.obligations {
 		if caseID == "" || ob.CaseID == caseID {
 			cp := *ob
+			cp.SkippedDays = slices.Clone(ob.SkippedDays)
 			out = append(out, &cp)
 		}
 	}
@@ -879,7 +883,7 @@ func (a *App) CanaryResults() map[string]map[string]any {
 	defer a.mu.Unlock()
 	out := map[string]map[string]any{}
 	for k, v := range a.canary {
-		out[k] = v
+		out[k] = cloneMap(v)
 	}
 	return out
 }
@@ -900,6 +904,69 @@ func (a *App) TamperNext() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.tamperNext
+}
+
+// cloneCase is a deep copy of a case: the copy shares no map, slice or
+// step with the live case, which the engine keeps changing under a.mu.
+// Call it with a.mu held.
+func cloneCase(c *core.Case) *core.Case {
+	cp := *c
+	cp.Facts = cloneMap(c.Facts)
+	if c.Steps != nil {
+		cp.Steps = make(map[string]*core.StepState, len(c.Steps))
+		for k, st := range c.Steps {
+			if st != nil {
+				s := *st
+				st = &s
+			}
+			cp.Steps[k] = st
+		}
+	}
+	return &cp
+}
+
+// cloneApproval is a deep copy of an approval. Call it with a.mu held.
+func cloneApproval(ap *core.Approval) *core.Approval {
+	cp := *ap
+	cp.Request = cloneMap(ap.Request)
+	cp.Facts = slices.Clone(ap.Facts)
+	return &cp
+}
+
+// cloneMap copies a JSON-shaped map, its nested maps and slices included.
+func cloneMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = cloneValue(v)
+	}
+	return out
+}
+
+func cloneValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		return cloneMap(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = cloneValue(e)
+		}
+		return out
+	case []string:
+		return slices.Clone(x)
+	case []map[string]any:
+		out := make([]map[string]any, len(x))
+		for i, e := range x {
+			out[i] = cloneMap(e)
+		}
+		return out
+	case map[string]string:
+		return maps.Clone(x)
+	}
+	return v
 }
 
 // ---------------------------------------------------------------- chat

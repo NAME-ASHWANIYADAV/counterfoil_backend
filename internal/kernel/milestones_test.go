@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -748,11 +749,15 @@ func TestMilestoneReportListsSkipped(t *testing.T) {
 		}
 		r.Data = data
 		b, _ := json.Marshal(r)
+		// Timestamps inside the data (a case's opened_at) are masked too.
+		b = rfc3339.ReplaceAll(b, []byte("TS"))
 		if strings.Contains(string(b), "1990") || strings.Contains(string(b), ok.WorkEmail) {
 			t.Fatalf("receipt %d (%s) carries a birth year or an address: %s", r.Seq, r.Action, b)
 		}
 	}
 }
+
+var rfc3339 = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})`)
 
 // C9: pacing a long day's mails holds neither the engine tick (every other
 // journey's timers and reconcilers) nor the person who pressed "run": the

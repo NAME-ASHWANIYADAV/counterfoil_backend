@@ -9,6 +9,7 @@ package kernel
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -119,13 +120,22 @@ func (a *App) StartOffer(byUserID string, d OfferDraft) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// An offer is for a candidate: an associate who already has a record,
+	// an open case or a personal address on file is refused, so an offer
+	// can never rebind someone else's identity or address.
+	if _, known := a.Employee(d.AssociateID); known {
+		return "", fmt.Errorf("REFUSED: %s already has an employee record; an offer is for a candidate", d.AssociateID)
+	}
+	if a.personalEmail(d.AssociateID) != "" {
+		return "", fmt.Errorf("REFUSED: a personal address is already on file for %s; an offer cannot rebind it", d.AssociateID)
+	}
 	prefix := "OFFER-" + d.AssociateID + "-"
 	n := 1
 	for _, c := range a.Cases() {
+		if c.EmployeeID == d.AssociateID && c.Status == core.CaseOpen {
+			return "", fmt.Errorf("a case for %s is already open: %s", d.AssociateID, c.ID)
+		}
 		if strings.HasPrefix(c.ID, prefix) {
-			if c.Status == core.CaseOpen {
-				return "", fmt.Errorf("an offer for %s is already open: %s", d.AssociateID, c.ID)
-			}
 			n++
 		}
 	}
@@ -137,7 +147,7 @@ func (a *App) StartOffer(byUserID string, d OfferDraft) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := a.contacts.Append(contactRecord{EmployeeID: d.AssociateID, PersonalEmail: d.PersonalEmail}); err != nil {
+	if err := a.contacts.Append(contactRecord{EmployeeID: d.AssociateID, CaseID: id, PersonalEmail: d.PersonalEmail}); err != nil {
 		return "", err
 	}
 	facts["source"] = "offer drafted by HR Ops"
@@ -194,11 +204,18 @@ func (a *App) EditOffer(caseID, byUserID string, d OfferDraft) error {
 	if hash == factStr(c, "document_hash") {
 		return fmt.Errorf("nothing changed: the document is the same")
 	}
-	if a.personalEmail(c.EmployeeID) != d.PersonalEmail {
-		if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, PersonalEmail: d.PersonalEmail}); err != nil {
+	if a.offerEmail(caseID) != d.PersonalEmail {
+		if owner := a.contactOwner(d.PersonalEmail); owner != "" && owner != c.EmployeeID {
+			return fmt.Errorf("possible duplicate record: the personal address is already on file for %s", owner)
+		}
+		if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: caseID, PersonalEmail: d.PersonalEmail}); err != nil {
 			return err
 		}
 	}
+	// Whatever HR Admin approved before this edit no longer releases
+	// anything: unused mandates are revoked, and approvals opened before
+	// this render are stale at the gate.
+	a.revokeMandates(caseID, "the offer was edited after this approval")
 	rev := countRendered(a, caseID) + 1
 	if err := a.emitRendered(caseID, byUserID, d, hash, rev); err != nil {
 		return err
@@ -249,7 +266,7 @@ func (a *App) esignArgs(c *core.Case, args map[string]any) {
 	args["employee_id"] = c.EmployeeID
 	args["offer_ref"] = c.ID
 	args["signer_name"] = factStr(c, "candidate_name")
-	args["signer_email"] = a.personalEmail(c.EmployeeID)
+	args["signer_email"] = a.offerEmail(c.ID)
 	args["document_hash"] = factStr(c, "document_hash")
 	args["template_version"] = factStr(c, "template_version")
 	args["subject"] = "Offer of employment " + c.ID + ": please review and sign"
@@ -263,9 +280,65 @@ func (a *App) OfferDraftOf(caseID string) (OfferDraft, bool) {
 		return OfferDraft{}, false
 	}
 	return OfferDraft{
-		AssociateID: c.EmployeeID, Name: factStr(c, "candidate_name"), PersonalEmail: a.personalEmail(c.EmployeeID),
+		AssociateID: c.EmployeeID, Name: factStr(c, "candidate_name"), PersonalEmail: a.offerEmail(c.ID),
 		Title: factStr(c, "offer_title"), Location: factStr(c, "location"), ManagerID: factStr(c, "manager_id"),
 		JoiningDate: factStr(c, "joining_date"), MonthlyGross: factFloat(c, "offer_gross_inr"),
 		TemplateVersion: factStr(c, "template_version"),
 	}, true
+}
+
+// offerEmail reads an offer's signer address, bound to its case.
+func (a *App) offerEmail(caseID string) string {
+	recs, _ := core.ReadAll[contactRecord](a.contacts.Path())
+	out := ""
+	for _, r := range recs {
+		if r.CaseID == caseID {
+			out = r.PersonalEmail
+		}
+	}
+	return out
+}
+
+// revokeMandates makes every unused mandate on a case unusable, with a
+// receipt each.
+func (a *App) revokeMandates(caseID, reason string) {
+	a.mu.Lock()
+	var ids []string
+	for _, m := range a.mandates {
+		if m.CaseID == caseID && m.UsedAt.IsZero() {
+			ids = append(ids, m.ID)
+		}
+	}
+	a.mu.Unlock()
+	sort.Strings(ids)
+	for _, id := range ids {
+		_ = a.emit(core.Receipt{CaseID: caseID, Action: "mandate.revoked", ActorType: "system", ActorID: "gate",
+			Data: map[string]any{"mandate_id": id, "reason": reason}})
+	}
+}
+
+// staleApprovals lists a case's approvals created before its latest
+// offer.rendered receipt: they bound an earlier document, whatever its
+// hash, and never release anything.
+func (a *App) staleApprovals(caseID string) map[string]bool {
+	rs := a.Receipts(0, caseID) // newest first
+	var rendered int64 = -1
+	for _, r := range rs {
+		if r.Action == "offer.rendered" {
+			rendered = r.Seq
+			break
+		}
+	}
+	out := map[string]bool{}
+	if rendered < 0 {
+		return out
+	}
+	for _, r := range rs {
+		if r.Action == "approval.created" && r.Seq < rendered {
+			if ap, ok := asJSON[core.Approval](r.Data["approval"]); ok {
+				out[ap.ID] = true
+			}
+		}
+	}
+	return out
 }

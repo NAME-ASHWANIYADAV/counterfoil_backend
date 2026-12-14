@@ -107,6 +107,7 @@ type JoinerInput struct {
 // details stay out of the exportable receipts; the receipt carries a hash.
 type contactRecord struct {
 	EmployeeID    string `json:"employee_id"`
+	CaseID        string `json:"case_id,omitempty"` // set for an offer's signer address: bound to that case only
 	PersonalEmail string `json:"personal_email"`
 }
 
@@ -282,11 +283,12 @@ func (a *App) contactOwner(email string) string {
 }
 
 // personalEmail reads a joiner's personal address from the contacts store.
+// An offer's signer address is bound to its case and is not read here.
 func (a *App) personalEmail(empID string) string {
 	recs, _ := core.ReadAll[contactRecord](a.contacts.Path())
 	out := ""
 	for _, r := range recs {
-		if r.EmployeeID == empID {
+		if r.EmployeeID == empID && r.CaseID == "" {
 			out = r.PersonalEmail
 		}
 	}

@@ -459,7 +459,7 @@ func (a *App) apply(r core.Receipt) {
 			a.mandates[cp.ID] = &cp
 			a.noteID("mandate", cp.ID)
 		}
-	case "mandate.used":
+	case "mandate.used", "mandate.revoked":
 		if m := a.mandates[str(d, "mandate_id")]; m != nil {
 			m.UsedAt = r.TS
 		}

@@ -31,7 +31,11 @@ type dispatchOutcome struct {
 
 // runEffect executes one effect step end to end. It must be called
 // without holding a.mu. It emits all receipts itself.
-func (a *App) runEffect(c *core.Case, def StepDef) {
+func (a *App) runEffect(c *core.Case, def StepDef) { a.runEffectUnder(c, def, "") }
+
+// runEffectUnder is runEffect released by one named mandate (the one an
+// approval just minted): the gate checks that mandate and no other.
+func (a *App) runEffectUnder(c *core.Case, def StepDef, mandateID string) {
 	e := def.Effect
 	args := a.effectArgs(c, def)
 
@@ -68,7 +72,7 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 		}
 	}
 
-	mandate, gateErr := a.GateEffect(c.ID, e.Action, args)
+	mandate, gateErr := a.gateEffect(c.ID, e.Action, args, mandateID)
 	if gateErr != nil {
 		_ = a.emit(core.Receipt{
 			CaseID: c.ID, StepID: def.ID, Action: "effect.refused", ActorType: "system",
@@ -78,7 +82,9 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 		var changed *RequestChangedError
 		if errors.As(gateErr, &changed) && def.Kind == core.StepApproval && def.Reserved == "RSV-2" {
 			// B1: the offer changed after HR Admin saw it. Nothing is
-			// sent; the current document goes back to HR Admin.
+			// sent; every unused mandate on the case is revoked and the
+			// current document goes back to HR Admin.
+			a.revokeMandates(c.ID, gateErr.Error())
 			cc, _ := a.Case(c.ID)
 			a.createApproval(cc, def)
 			return
@@ -87,7 +93,7 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 			fmt.Sprintf("dispatch refused: %s", gateErr.Error()), nil)
 		return
 	}
-	mandateID := ""
+	mandateID = "" // from here on: the mandate actually consumed
 	if mandate != nil {
 		mandateID = mandate.ID
 		_ = a.emit(core.Receipt{CaseID: c.ID, StepID: def.ID, Action: "mandate.used",

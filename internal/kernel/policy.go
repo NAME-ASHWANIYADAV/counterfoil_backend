@@ -138,6 +138,15 @@ func (a *App) blockedLocked(caseID string) bool {
 //
 // It returns the mandate to consume (if any) or a refusal error.
 func (a *App) GateEffect(caseID, action string, args map[string]any) (*core.Mandate, error) {
+	return a.gateEffect(caseID, action, args, "")
+}
+
+// gateEffect is GateEffect. With mandateID set (the mandate an approval
+// just minted), only that mandate can release the request; otherwise the
+// case's usable mandates are searched. A mandate whose approval was
+// created before the case's latest rendered document is stale and never
+// releases anything, whatever its hash.
+func (a *App) gateEffect(caseID, action string, args map[string]any, mandateID string) (*core.Mandate, error) {
 	if a.Blocked(caseID) {
 		return nil, fmt.Errorf("kill switch is on: the next action is blocked")
 	}
@@ -146,20 +155,36 @@ func (a *App) GateEffect(caseID, action string, args map[string]any) (*core.Mand
 		return nil, nil
 	}
 	reqHash := core.MustHashCanon(Envelope(action, args))
+	staleAp := a.staleApprovals(caseID)
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	usable := func(m *core.Mandate) bool {
+		return m.CaseID == caseID && m.ReservedID == def.ID && (!m.SingleUse || m.UsedAt.IsZero()) &&
+			!time.Now().After(m.ExpiresAt)
+	}
+	changed := func(m *core.Mandate, why string) error {
+		return &RequestChangedError{fmt.Sprintf("REFUSED %s: request hash %s does not match mandate %s (approved %s)%s",
+			def.ID, core.Short(reqHash), m.ID, core.Short(m.RequestHash), why)}
+	}
+	if mandateID != "" {
+		m := a.mandates[mandateID]
+		switch {
+		case m == nil || !usable(m):
+			return nil, fmt.Errorf("REFUSED %s (%s): mandate %s is not valid for this case now", def.ID, def.Title, mandateID)
+		case staleAp[m.ApprovalID]:
+			return nil, changed(m, ": approved before the document was last changed")
+		case m.RequestHash != reqHash:
+			return nil, changed(m, "")
+		}
+		cp := *m
+		return &cp, nil
+	}
 	var stale *core.Mandate
 	for _, m := range a.mandates {
-		if m.CaseID != caseID || m.ReservedID != def.ID {
+		if !usable(m) {
 			continue
 		}
-		if m.SingleUse && !m.UsedAt.IsZero() {
-			continue
-		}
-		if time.Now().After(m.ExpiresAt) {
-			continue
-		}
-		if m.RequestHash == reqHash {
+		if m.RequestHash == reqHash && !staleAp[m.ApprovalID] {
 			cp := *m
 			return &cp, nil
 		}
@@ -168,8 +193,7 @@ func (a *App) GateEffect(caseID, action string, args map[string]any) (*core.Mand
 	if stale != nil {
 		// A mandate exists but the outgoing bytes differ from what the
 		// approver saw: refuse loudly, never "approximately".
-		return nil, &RequestChangedError{fmt.Sprintf("REFUSED %s: request hash %s does not match mandate %s (approved %s)",
-			def.ID, core.Short(reqHash), stale.ID, core.Short(stale.RequestHash))}
+		return nil, changed(stale, "")
 	}
 	return nil, fmt.Errorf("REFUSED %s (%s): no valid mandate for this exact request", def.ID, def.Title)
 }

@@ -226,3 +226,98 @@ func TestOfferInputRefusals(t *testing.T) {
 		t.Fatal("an offer with no gross was accepted")
 	}
 }
+
+// An offer cannot name an associate who already has a record, a case or a
+// personal address on file: it would rebind someone else's address.
+func TestOfferRefusesAnExistingIdentity(t *testing.T) {
+	a, _ := newOfferApp(t)
+	d := offerDraft()
+	if err := a.contacts.Append(contactRecord{EmployeeID: "60001", PersonalEmail: "someone.else@mail.example"}); err != nil {
+		t.Fatal(err)
+	}
+	d.AssociateID = "60001"
+	if _, err := a.StartOffer("dev", d); err == nil {
+		t.Fatal("an offer rebound an associate whose personal address is already on file")
+	}
+	if a.personalEmail("60001") != "someone.else@mail.example" {
+		t.Fatal("the associate's address on file changed")
+	}
+	// Another associate's address cannot be reused by an edit either.
+	id, err := a.StartOffer("dev", offerDraft())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := offerDraft()
+	e.PersonalEmail = "someone.else@mail.example"
+	if err := a.EditOffer(id, "dev", e); err == nil {
+		t.Fatal("an edit took another associate's personal address")
+	}
+	// The offer's signer address is kept per case, not per employee.
+	if a.personalEmail("59729") != "" {
+		t.Fatal("the offer wrote the associate's joiner address")
+	}
+}
+
+func TestOfferRefusesAnEmployeeOrOpenCase(t *testing.T) {
+	a, _ := newOfferApp(t)
+	if err := a.emit(core.Receipt{Action: "employee.created", ActorType: "system", ActorID: "test",
+		Data: map[string]any{"employee": core.Employee{ID: "60002", Name: "Ravi Iyer"}}}); err != nil {
+		t.Fatal(err)
+	}
+	d := offerDraft()
+	d.AssociateID, d.PersonalEmail = "60002", "ravi.iyer@mail.example"
+	if _, err := a.StartOffer("dev", d); err == nil {
+		t.Fatal("an offer opened for an existing employee record")
+	}
+	openTestCase(t, a, "JOIN-60003", "onboarding", "60003")
+	d.AssociateID, d.PersonalEmail = "60003", "x.60003@mail.example"
+	if _, err := a.StartOffer("dev", d); err == nil {
+		t.Fatal("an offer opened beside another open case for the same associate")
+	}
+}
+
+// A stale approval never releases a document, even when the offer is
+// edited back to the text it bound (A -> B -> A).
+func TestOfferEditBackDoesNotRevive(t *testing.T) {
+	a, f := newOfferApp(t)
+	id, err := a.StartOffer("dev", offerDraft())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := openApproval(a, id)
+	b := offerDraft()
+	b.MonthlyGross = 135000
+	if err := a.EditOffer(id, "dev", b); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.EditOffer(id, "dev", offerDraft()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.DecideApproval(stale.ID, "meera", "5529", true, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a fresh approval", func() bool { ap := openApproval(a, id); return ap != nil && ap.ID != stale.ID })
+	if f.SendCount != 0 {
+		t.Fatalf("a stale approval released an envelope (%d sends)", f.SendCount)
+	}
+	// The stale mandate is revoked: nothing can find it again.
+	for _, r := range a.Receipts(0, id) {
+		if r.Action == "mandate.issued" {
+			m, _ := asJSON[core.Mandate](r.Data["mandate"])
+			if mm, _ := a.mandateByID(m.ID); mm.UsedAt.IsZero() {
+				t.Fatalf("mandate %s is still usable", m.ID)
+			}
+		}
+	}
+	if _, err := a.GateEffect(id, "esign.envelope.create", a.effectArgs(mustCase(t, a, id), a.mustStepDef(id, "approve_send"))); err == nil {
+		t.Fatal("the gate released the offer without a fresh approval")
+	}
+	fresh := openApproval(a, id)
+	if err := a.DecideApproval(fresh.ID, "meera", "5529", true, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the envelope step done", func() bool { return stepStatus(a, id, "approve_send") == core.StepDone })
+	if f.SendCount != 1 {
+		t.Fatalf("sends = %d, want 1", f.SendCount)
+	}
+}

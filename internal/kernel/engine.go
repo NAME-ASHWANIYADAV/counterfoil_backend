@@ -503,7 +503,7 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 		a.setStep(ap.CaseID, ap.StepID, core.StepRunning, userID, true, "",
 			ap.ReservedID+" granted; dispatching under the mandate")
 		cc, _ := a.Case(ap.CaseID)
-		go a.runEffect(cc, def)
+		go a.runEffectUnder(cc, def, m.ID)
 		return nil
 	}
 	a.markStepDone(ap.CaseID, def, userID, true, "", ap.ReservedID+" granted")

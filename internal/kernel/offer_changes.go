@@ -264,15 +264,91 @@ type pendingContact struct {
 	PersonalEmail string `json:"personal_email"`
 }
 
-// pendingEmail is the address a correction step requested.
+// pendingEmail is the address a correction or revision step requested.
+// The latest record for the step counts: a dropped request is recorded
+// with an empty address.
 func (a *App) pendingEmail(caseID, step string) string {
 	recs, _ := core.ReadAll[pendingContact](a.pendingContacts.Path())
+	out := ""
 	for _, r := range recs {
 		if r.CaseID == caseID && r.Step == step {
-			return r.PersonalEmail
+			out = r.PersonalEmail
 		}
 	}
+	return out
+}
+
+// dropPending drops the address a case's pending change requested, so it
+// can never be put on file later.
+func (a *App) dropPending(c *core.Case) {
+	for _, step := range []string{factStr(c, "correct_step"), revStep(c)} {
+		if step != "" && a.pendingEmail(c.ID, step) != "" {
+			_ = a.pendingContacts.Append(pendingContact{CaseID: c.ID, Step: step})
+		}
+	}
+}
+
+// revStep is the pending-address key of a case's pending revision, or "".
+func revStep(c *core.Case) string {
+	if r := factStr(c, "revise_round"); r != "" && factStr(c, "pending_action") == "revision" {
+		return "rev" + r
+	}
 	return ""
+}
+
+// changeStep is the step of a case's pending offer change (its void or
+// correction), or "".
+func changeStep(c *core.Case) string {
+	if factStr(c, "pending_action") == "" {
+		return ""
+	}
+	return firstNonEmpty(factStr(c, "void_step"), factStr(c, "correct_step"))
+}
+
+// withdrawApproval takes back an approval that was not (or not fully)
+// decided: what it asked for can no longer happen. It is receipted, shows
+// as withdrawn and can never be granted.
+func (a *App) withdrawApproval(ap *core.Approval, why string) {
+	_ = a.emit(core.Receipt{CaseID: ap.CaseID, StepID: ap.StepID, Action: "approval.withdrawn", ActorType: "system", ActorID: "kernel",
+		Data: map[string]any{"approval_id": ap.ID, "reserved": ap.ReservedID, "was": string(ap.Status), "reason": why}})
+}
+
+// withdrawOpenApprovals withdraws every open approval on a case's step.
+func (a *App) withdrawOpenApprovals(caseID, stepID, why string) {
+	a.mu.Lock()
+	var open []core.Approval
+	for _, ap := range a.approvals {
+		if ap.CaseID == caseID && ap.StepID == stepID && ap.Status == core.ApprovalOpen {
+			open = append(open, *ap)
+		}
+	}
+	a.mu.Unlock()
+	for i := range open {
+		a.withdrawApproval(&open[i], why)
+	}
+}
+
+// abandonChange ends a pending offer change that will not land: its open
+// approval is withdrawn, unused mandates revoked, a requested address
+// dropped, the revision draft discarded and the change step skipped.
+func (a *App) abandonChange(caseID, why string) {
+	c, ok := a.Case(caseID)
+	if !ok {
+		return
+	}
+	step := changeStep(c)
+	if step == "" {
+		return
+	}
+	a.withdrawOpenApprovals(caseID, step, why)
+	a.revokeMandates(caseID, why)
+	a.dropPending(c)
+	_ = a.emit(core.Receipt{CaseID: caseID, StepID: step, Action: "case.updated", ActorType: "agent", ActorID: "kernel",
+		Data: map[string]any{"facts": map[string]any{"pending_action": "", "void_step": "", "void_envelope": "", "correct_step": "", "revision_draft": ""},
+			"note": "the change was abandoned: " + why}})
+	if st := c.Steps[step]; st != nil && st.Status != core.StepDone && st.Status != core.StepSkipped {
+		a.setStep(caseID, step, core.StepSkipped, "agent:kernel", false, "", why)
+	}
 }
 
 // maskEmail shows an address so a person can check it without the

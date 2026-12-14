@@ -793,6 +793,12 @@ func (s *Server) casePage(w http.ResponseWriter, r *http.Request) {
 					st.status, _ = rc.Data["status"].(string)
 				}
 			}
+		case "approval.withdrawn":
+			if id, _ := rc.Data["approval_id"].(string); id != "" {
+				if st, ok := aps[id]; ok {
+					st.status = "withdrawn"
+				}
+			}
 		}
 	}
 	for _, id := range order {

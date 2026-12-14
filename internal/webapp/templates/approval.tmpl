@@ -63,7 +63,11 @@
     {{else}}
     <div class="card"><div class="bd">
       <span class="pill {{if eq $d.A.Status "granted"}}p-done{{else}}p-in_doubt{{end}}">{{$d.A.Status}}</span>
+      {{if eq $d.A.Status "withdrawn"}}
+      <span class="note">withdrawn by the system {{timefmt $d.A.Decided}}{{if $d.A.Reason}} · {{$d.A.Reason}}{{end}}. It can no longer be granted.</span>
+      {{else}}
       <span class="note">decided {{timefmt $d.A.Decided}}{{if $d.A.Reason}} · {{$d.A.Reason}}{{end}}</span>
+      {{end}}
       <div class="note" style="margin-top:8px">The mandate (if granted) is on the case's receipts: action <span class="mono">mandate.issued</span>.</div>
       <div style="margin-top:10px"><a class="btn sm ghost" href="/cases/{{$d.A.CaseID}}">Open the case</a></div>
     </div></div>

@@ -305,7 +305,12 @@ func (a *App) readEnvelopeLocked(caseID, via string) {
 	switch {
 	case status == "completed" && (pending == "withdrawal" || pending == "revision"):
 		// B8: the candidate signed before the void landed. Nothing
-		// proceeds on this signature; a person decides.
+		// proceeds on this signature; a person decides. A void HR Admin
+		// has not decided yet can no longer happen: its approval is
+		// withdrawn (one already granted settles through its dispatch).
+		if vs := factStr(c, "void_step"); vs != "" && c.Steps[vs] != nil && c.Steps[vs].Status == core.StepWaiting {
+			a.abandonChange(caseID, fmt.Sprintf("envelope %s was completed by the candidate before the %s was decided", env, pending))
+		}
 		a.toOwner(caseID, "signature", fmt.Sprintf(
 			"envelope %s was completed before the %s landed: the candidate signed the earlier offer; nothing proceeds on it and nothing is voided until HR decides", env, pending))
 	case status == "completed":

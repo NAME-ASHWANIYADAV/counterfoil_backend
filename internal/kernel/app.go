@@ -475,6 +475,12 @@ func (a *App) apply(r core.Receipt) {
 				ap.Request = req
 			}
 		}
+	case "approval.withdrawn":
+		if ap := a.approvals[str(d, "approval_id")]; ap != nil {
+			ap.Status = core.ApprovalWithdrawn
+			ap.Decided = r.TS
+			ap.Reason = str(d, "reason")
+		}
 	case "mandate.issued":
 		m, ok := asJSON[core.Mandate](d["mandate"])
 		if ok {

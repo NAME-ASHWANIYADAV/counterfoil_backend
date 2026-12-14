@@ -99,6 +99,10 @@ const (
 	ApprovalOpen     ApprovalStatus = "open"
 	ApprovalGranted  ApprovalStatus = "granted"
 	ApprovalRejected ApprovalStatus = "rejected"
+	// ApprovalWithdrawn: the system took the request back before it was
+	// decided (what it asked for can no longer happen); it can never be
+	// granted.
+	ApprovalWithdrawn ApprovalStatus = "withdrawn"
 )
 
 // Approval is a reserved decision waiting for its named person.

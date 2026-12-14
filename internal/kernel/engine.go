@@ -416,6 +416,9 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 	if !ok {
 		return fmt.Errorf("unknown approval")
 	}
+	if ap.Status == core.ApprovalWithdrawn {
+		return fmt.Errorf("REFUSED: approval %s was withdrawn (%s); it can no longer be granted", ap.ID, ap.Reason)
+	}
 	if ap.Status != core.ApprovalOpen {
 		return fmt.Errorf("already decided")
 	}

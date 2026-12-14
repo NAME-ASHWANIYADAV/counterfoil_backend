@@ -195,3 +195,24 @@ func TestConcurrentUse(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// duplicate_webhook leaves calls alone and tells the webhook receiver to
+// handle the next verified delivery twice.
+func TestDuplicateWebhook(t *testing.T) {
+	f, inj := setup(t)
+	if inj.TakeDuplicateWebhook() {
+		t.Fatal("duplicate without the fault")
+	}
+	if err := inj.Set(fault.Fault{Mode: fault.DuplicateWebhook, Remaining: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inj.Send(context.Background(), intent()); err != nil || f.SendCount != 1 {
+		t.Fatalf("send changed under duplicate_webhook: %v %d", err, f.SendCount)
+	}
+	if !inj.TakeDuplicateWebhook() {
+		t.Fatal("duplicate_webhook not taken")
+	}
+	if inj.TakeDuplicateWebhook() {
+		t.Fatal("duplicate_webhook did not clear after its one use")
+	}
+}

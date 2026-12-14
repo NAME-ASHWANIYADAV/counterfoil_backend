@@ -22,6 +22,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "cfoil-mocks:", err)
 		os.Exit(1)
 	}
+	if key := os.Getenv("CFOIL_DOCUSIGN_CONNECT_HMAC"); key != "" {
+		url := os.Getenv("CFOIL_ESIGN_CONNECT_URL")
+		if url == "" {
+			url = "http://127.0.0.1:7070/hooks/docusign"
+		}
+		s.SetConnect(url, key)
+	}
 	fmt.Printf("cfoil-mocks: http://%s\n", *listen)
 	if err := http.ListenAndServe(*listen, s.Handler()); err != nil {
 		fmt.Fprintln(os.Stderr, "cfoil-mocks:", err)

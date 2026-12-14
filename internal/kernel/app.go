@@ -47,6 +47,13 @@ type Config struct {
 	// HRISSource reads one associate record. Empty means the HRIS client
 	// at HRISURL (or none when HRISURL is empty). Tests inject a fake.
 	HRISSource HRISSource
+	// ConnectHMAC is the key DocuSign Connect webhooks are signed with.
+	// Empty means CFOIL_DOCUSIGN_CONNECT_HMAC; with neither, every webhook
+	// is refused.
+	ConnectHMAC string
+	// Now is the clock for intervals (the e-signature sweep). Nil means
+	// time.Now; tests drive it.
+	Now func() time.Time
 }
 
 // HRISSource reads one associate record by id (hris.Client satisfies it).
@@ -113,6 +120,10 @@ type App struct {
 	inflightMu sync.Mutex
 	inflight   map[string]bool
 	reconTried map[string]time.Time // last tick reconciliation per intent key
+
+	esignMu      sync.Mutex      // serialises webhook handling and envelope reads
+	esignSeen    map[string]bool // webhook keys already receipted (rebuilt on replay)
+	esignRefused map[string]bool // refused webhook bodies by hash (memory)
 }
 
 type ChatMsg struct {
@@ -178,6 +189,7 @@ func New(cfg Config) (*App, error) {
 		counters: map[string]int{}, chatLog: map[string][]ChatMsg{},
 		hrisSeen: map[string]bool{}, timers: map[string]*Timer{},
 		acked: map[string]bool{}, hrisApplied: map[string]bool{},
+		esignSeen: map[string]bool{}, esignRefused: map[string]bool{},
 	}
 	a.docs = DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
 	a.router = NewRouter(a)
@@ -524,6 +536,8 @@ func (a *App) apply(r core.Receipt) {
 		a.hrisApplied[str(d, "key")] = true
 	case "hris.events.released":
 		a.applyReleased(d)
+	case "esign.webhook.received":
+		a.esignSeen[str(d, "key")] = true
 	case "killswitch.set":
 		on, _ := d["on"].(bool)
 		a.kill = KillSwitch{On: on, Scope: str(d, "scope"), By: r.ActorID, At: r.TS}

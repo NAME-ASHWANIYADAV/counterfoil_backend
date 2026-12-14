@@ -1,0 +1,247 @@
+package kernel
+
+// Journey B, after the envelope is out (spec §5B step 4). The DocuSign
+// Connect webhook is verified (HMAC-SHA256, B7) and then treated only as a
+// hint to read the envelope back; the e-signature system's own record is
+// what moves the case. A webhook delivered twice changes nothing twice
+// (B3). A sweep covers a lost webhook (B2) without polling any envelope
+// more often than the provider allows (B10).
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"time"
+
+	"counterfoil/internal/adapters"
+	"counterfoil/internal/adapters/esign"
+	"counterfoil/internal/adapters/fault"
+	"counterfoil/internal/core"
+)
+
+const esignAction = "esign.envelope.create"
+
+// now is the clock for intervals.
+func (a *App) now() time.Time {
+	if a.cfg.Now != nil {
+		return a.cfg.Now()
+	}
+	return time.Now()
+}
+
+func (a *App) connectKey() string {
+	if a.cfg.ConnectHMAC != "" {
+		return a.cfg.ConnectHMAC
+	}
+	return os.Getenv("CFOIL_DOCUSIGN_CONNECT_HMAC")
+}
+
+// verifyConnect checks X-DocuSign-Signature-1..5 against the key. Any one
+// matching is enough (a key can be rotated with two in place).
+func verifyConnect(key string, body []byte, h http.Header) bool {
+	if key == "" {
+		return false
+	}
+	m := hmac.New(sha256.New, []byte(key))
+	m.Write(body)
+	want := m.Sum(nil)
+	for i := 1; i <= 5; i++ {
+		got, err := base64.StdEncoding.DecodeString(h.Get(fmt.Sprintf("X-DocuSign-Signature-%d", i)))
+		if err == nil && len(got) > 0 && hmac.Equal(got, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// connectMsg is the part of a Connect message we read.
+type connectMsg struct {
+	Event string `json:"event"`
+	Data  struct {
+		EnvelopeID      string `json:"envelopeId"`
+		EnvelopeSummary struct {
+			Status                string `json:"status"`
+			StatusChangedDateTime string `json:"statusChangedDateTime"`
+		} `json:"envelopeSummary"`
+	} `json:"data"`
+}
+
+// ESignHook handles one POST to /hooks/docusign and returns the HTTP
+// status and a short message. Unverified: 401, no state change, a receipt
+// of the refusal carrying only the body's hash and size. Verified: a hint
+// to read the envelope back, once per distinct message.
+func (a *App) ESignHook(body []byte, h http.Header) (int, string) {
+	if !verifyConnect(a.connectKey(), body, h) {
+		reason := "HMAC signature missing or invalid"
+		if a.connectKey() == "" {
+			reason = "no Connect HMAC key is configured (CFOIL_DOCUSIGN_CONNECT_HMAC); every webhook is refused"
+		}
+		a.refuseWebhook(body, reason)
+		return http.StatusUnauthorized, "refused: " + reason
+	}
+	code, msg := a.handleConnect(body)
+	if code == http.StatusOK && a.duplicateWebhook() {
+		// Drill: the same verified delivery handled a second time.
+		a.handleConnect(body)
+	}
+	return code, msg
+}
+
+func (a *App) duplicateWebhook() bool {
+	ad, _, err := a.adapters.Resolve(esignAction)
+	if err != nil {
+		return false
+	}
+	inj, ok := ad.(*fault.Injector)
+	return ok && inj.TakeDuplicateWebhook()
+}
+
+// refuseWebhook receipts a refusal once per distinct body. The payload
+// carries the signer's name and address, so only its hash and size go in.
+func (a *App) refuseWebhook(body []byte, reason string) {
+	sum := core.Hash(body)
+	a.esignMu.Lock()
+	seen := a.esignRefused[sum]
+	a.esignRefused[sum] = true
+	a.esignMu.Unlock()
+	if seen {
+		return
+	}
+	_ = a.emit(core.Receipt{Action: "esign.webhook.refused", ActorType: "system", ActorID: "hooks/docusign",
+		Data: map[string]any{"reason": reason, "body_sha256": sum, "bytes": len(body),
+			"note": "nothing in the message was read or acted on"}})
+}
+
+func (a *App) handleConnect(body []byte) (int, string) {
+	var m connectMsg
+	if err := json.Unmarshal(body, &m); err != nil || m.Data.EnvelopeID == "" {
+		_ = a.emit(core.Receipt{Action: "esign.webhook.ignored", ActorType: "system", ActorID: "hooks/docusign",
+			Data: map[string]any{"reason": "verified but not a Connect envelope message", "body_sha256": core.Hash(body)}})
+		return http.StatusBadRequest, "not a Connect envelope message"
+	}
+	env := m.Data.EnvelopeID
+	key := core.Hash([]byte(env + "|" + m.Data.EnvelopeSummary.Status + "|" + m.Data.EnvelopeSummary.StatusChangedDateTime))
+	a.esignMu.Lock()
+	defer a.esignMu.Unlock()
+	a.mu.Lock()
+	seen := a.esignSeen[key]
+	a.mu.Unlock()
+	if seen {
+		return http.StatusOK, "duplicate: already handled, nothing changed"
+	}
+	caseID := a.caseForEnvelope(env)
+	if caseID == "" {
+		// S9: a hint with no matching record.
+		_ = a.emit(core.Receipt{Action: "esign.webhook.ignored", ActorType: "system", ActorID: "hooks/docusign",
+			Data: map[string]any{"envelope_id": env, "reason": "no awaited offer carries this envelope"}})
+		return http.StatusOK, "ignored: no matching offer"
+	}
+	if err := a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "esign.webhook.received",
+		ActorType: "system", ActorID: "hooks/docusign",
+		Data: map[string]any{"key": key, "envelope_id": env, "event": m.Event, "status_claimed": m.Data.EnvelopeSummary.Status,
+			"note": "a hint to read the envelope back; the claim itself is never applied"}}); err != nil {
+		return http.StatusInternalServerError, "could not record the webhook"
+	}
+	a.readEnvelopeLocked(caseID, "webhook")
+	return http.StatusOK, "read back"
+}
+
+// caseForEnvelope finds the open offer awaiting this envelope.
+func (a *App) caseForEnvelope(env string) string {
+	for _, c := range a.Cases() {
+		if c.Package == "offers" && c.Status == core.CaseOpen && factStr(c, "envelope_id") == env {
+			return c.ID
+		}
+	}
+	return ""
+}
+
+// watchEnvelope starts the signature step: it records which envelope the
+// offer awaits, from the committed create intent's read-back.
+func (a *App) watchEnvelope(caseID string, def StepDef) {
+	var in core.Intent
+	found := false
+	for _, x := range a.ledger.All() {
+		if x.CaseID == caseID && x.StepID == "approve_send" && x.State == core.IntentCommitted {
+			in, found = x, true
+		}
+	}
+	if !found || in.ExternalRef == "" {
+		a.openInDoubt(caseID, def.ID, "", "hrops", "the envelope's id is not on record; look in the e-signature system before anything is resent", nil)
+		return
+	}
+	_ = a.emit(core.Receipt{CaseID: caseID, StepID: def.ID, Action: "case.updated", ActorType: "agent", ActorID: "esign_watch",
+		Data: map[string]any{"facts": map[string]any{"envelope_id": in.ExternalRef, "envelope_ref": core.Short(in.Key),
+			"envelope_status": "sent", "envelope_sent_at": a.now().UTC().Format(time.RFC3339)}}})
+	a.setStep(caseID, def.ID, core.StepRunning, "agent:esign_watch", false, "",
+		"envelope "+in.ExternalRef+" out for signature; awaiting the e-signature system's record")
+}
+
+// readEnvelope reads one envelope back and acts on what the record shows.
+func (a *App) readEnvelope(caseID, via string) {
+	a.esignMu.Lock()
+	defer a.esignMu.Unlock()
+	a.readEnvelopeLocked(caseID, via)
+}
+
+func (a *App) readEnvelopeLocked(caseID, via string) {
+	c, ok := a.Case(caseID)
+	if !ok {
+		return
+	}
+	env := factStr(c, "envelope_id")
+	at := a.now().UTC().Format(time.RFC3339Nano)
+	rec, err := a.getEnvelope(env)
+	if err != nil {
+		_ = a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "esign.envelope.read", ActorType: "agent", ActorID: "esign_watch",
+			Data: map[string]any{"envelope_id": env, "via": via, "at": at, "error": err.Error()}})
+		return
+	}
+	status := str(rec, "status")
+	ours := esign.CustomField(rec, esign.FieldRef) == factStr(c, "envelope_ref")
+	_ = a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "esign.envelope.read", ActorType: "agent", ActorID: "esign_watch",
+		Evidence: map[bool]string{true: core.EvAttributed, false: core.EvObserved}[ours],
+		Data: map[string]any{"envelope_id": env, "via": via, "at": at, "status": status,
+			"status_changed": str(rec, "statusChangedDateTime")}})
+	if !ours {
+		if c.Steps["signature"].Status == core.StepRunning {
+			a.openInDoubt(caseID, "signature", "", "hrops", fmt.Sprintf("envelope %s no longer carries our reference; a person looks", env), nil)
+		}
+		return
+	}
+	if status == factStr(c, "envelope_status") {
+		return
+	}
+	_ = a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "case.updated", ActorType: "agent", ActorID: "esign_watch",
+		Evidence: core.EvAttributed,
+		Data:     map[string]any{"facts": map[string]any{"envelope_status": status, "envelope_status_at": str(rec, "statusChangedDateTime")}}})
+	if c.Steps["signature"].Status != core.StepRunning {
+		return
+	}
+	switch status {
+	case "completed":
+		a.markStepDone(caseID, a.mustStepDef(caseID, "signature"), "agent:esign_watch", false, core.EvAttributed,
+			"completed in the e-signature system's own record (read back by envelope id; the envelope carries our reference)")
+	case "declined", "voided", "expired":
+		a.openInDoubt(caseID, "signature", "", "hrops", fmt.Sprintf(
+			"envelope %s is %s in the e-signature system's own record: a named HR owner decides; nothing is retried", env, status), nil)
+	}
+}
+
+func (a *App) getEnvelope(id string) (adapters.Record, error) {
+	ad, _, err := a.adapters.Resolve(esignAction)
+	if err != nil {
+		return nil, err
+	}
+	g, ok := ad.(adapters.Getter)
+	if !ok {
+		return nil, fmt.Errorf("adapter %s cannot read an envelope by id", ad.Name())
+	}
+	ctx, cancel := a.opCtx()
+	defer cancel()
+	return g.Get(ctx, esignAction, id)
+}

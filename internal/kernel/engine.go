@@ -888,6 +888,8 @@ func (a *App) runImpl(caseID string, def StepDef) {
 			fmt.Sprintf("final settlement ₹%.2f (%d lines, each cited)", ff.Total, len(ff.Lines)))
 	case "admin_row":
 		a.adminRowCheck(caseID, def)
+	case "esign_watch":
+		a.watchEnvelope(caseID, def)
 	case "deadline_monitor":
 		// Completes when every clock for the case is closed. A journey
 		// that declares no clocks has nothing to watch — done, and says so.

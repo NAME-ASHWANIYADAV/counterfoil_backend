@@ -20,6 +20,10 @@ const (
 	TimeoutBeforeSend  = "timeout_before_send"   // Send never reaches the inner adapter; a timeout error returned
 	FakeSuccessNoSend  = "fake_success_no_send"  // Send reports 201 without reaching the inner adapter
 	SlowReadback       = "slow_readback"         // ReadBack waits Delay before answering
+	// DuplicateWebhook has the webhook receiver handle the next verified
+	// delivery twice, as a provider redelivering it would. A real provider
+	// cannot be made to send twice, so the duplicate is made on our side.
+	DuplicateWebhook = "duplicate_webhook"
 )
 
 // ErrInjected is wrapped by every error the injector produces.
@@ -48,7 +52,7 @@ func Wrap(a adapters.Adapter) *Injector { return &Injector{inner: a} }
 // Set activates a fault, replacing any current one.
 func (i *Injector) Set(f Fault) error {
 	switch f.Mode {
-	case DropReplyAfterSend, TimeoutBeforeSend, FakeSuccessNoSend, SlowReadback:
+	case DropReplyAfterSend, TimeoutBeforeSend, FakeSuccessNoSend, SlowReadback, DuplicateWebhook:
 	default:
 		return fmt.Errorf("fault: unknown mode %q", f.Mode)
 	}
@@ -168,4 +172,11 @@ func (i *Injector) Get(ctx context.Context, action, id string) (adapters.Record,
 		return nil, fmt.Errorf("adapter %s cannot read records by id", i.inner.Name())
 	}
 	return g.Get(ctx, action, id)
+}
+
+// TakeDuplicateWebhook reports whether the next verified webhook should be
+// handled twice, and counts the use.
+func (i *Injector) TakeDuplicateWebhook() bool {
+	_, ok := i.take(DuplicateWebhook)
+	return ok
 }

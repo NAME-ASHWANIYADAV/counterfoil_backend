@@ -30,6 +30,15 @@
     "retry_safe": false,
     "reversibility": "compensable"
    }
+  },
+  {
+   "id": "signature",
+   "n": 3,
+   "title": "Signature awaited: a verified Connect webhook is a hint to read back; a sweep every 20 minutes covers a lost one",
+   "kind": "rule",
+   "impl": "esign_watch",
+   "auto": true,
+   "depends_on": ["approve_send"]
   }
  ]
 }

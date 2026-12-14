@@ -4,6 +4,7 @@
 package webapp
 
 import (
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -111,4 +112,20 @@ func (s *Server) offerDocument(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(doc)
+}
+
+// docusignHook receives DocuSign Connect webhooks. It takes no session and
+// names no role: the sender is a system, authenticated only by the
+// Connect HMAC, which the kernel checks before reading anything. What a
+// verified message says is only a hint to read the envelope back.
+func (s *Server) docusignHook(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		http.Error(w, "unreadable body", http.StatusBadRequest)
+		return
+	}
+	code, msg := s.app.ESignHook(body, r.Header)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(code)
+	_, _ = io.WriteString(w, msg+"\n")
 }

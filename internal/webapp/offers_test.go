@@ -2,6 +2,7 @@ package webapp
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,5 +83,26 @@ func TestOfferPagesRoles(t *testing.T) {
 	}
 	if rec := get(s, signIn(t, s, "dev"), "/offers/new"); rec.Code != http.StatusOK {
 		t.Fatalf("hrops GET /offers/new = %d", rec.Code)
+	}
+}
+
+// /hooks/docusign takes no session (DocuSign has none): it is
+// authenticated by the Connect HMAC alone, and an unsigned call is 401,
+// never a page and never a redirect to the login.
+func TestDocuSignHookNeedsHMACNotSession(t *testing.T) {
+	s, _, _ := newOfferServer(t)
+	for _, c := range []*http.Cookie{nil, signIn(t, s, "dev")} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/hooks/docusign", strings.NewReader(`{"data":{"envelopeId":"x"}}`))
+		if c != nil {
+			req.AddCookie(c)
+		}
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unsigned webhook = %d, want 401", rec.Code)
+		}
+	}
+	if rec := get(s, nil, "/hooks/docusign"); rec.Code == http.StatusOK {
+		t.Fatal("GET /hooks/docusign answered")
 	}
 }

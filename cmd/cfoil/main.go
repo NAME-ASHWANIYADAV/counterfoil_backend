@@ -246,6 +246,7 @@ func MocksMain(args []string) error {
 	if err != nil {
 		return err
 	}
+	connectStandin(s)
 	mux := http.NewServeMux()
 	// The Darwinbox stand-in, mounted ahead of the other stand-ins.
 	assocs, quality := map[string]hris.Associate{}, []hris.Issue(nil)
@@ -265,6 +266,23 @@ func MocksMain(args []string) error {
 	mux.Handle("/", s.Handler())
 	fmt.Printf("cfoil-mocks: http://%s  (the other teams' systems, stand-ins)\n", *listen)
 	return http.ListenAndServe(*listen, mux)
+}
+
+// connectStandin points the e-signature stand-in's Connect webhooks at the
+// product, signed with CFOIL_DOCUSIGN_CONNECT_HMAC. With no key it sends
+// none (the product would refuse them all).
+func connectStandin(s *mocksrv.Server) {
+	key := os.Getenv("CFOIL_DOCUSIGN_CONNECT_HMAC")
+	url := os.Getenv("CFOIL_ESIGN_CONNECT_URL")
+	if url == "" {
+		url = "http://127.0.0.1:7070/hooks/docusign"
+	}
+	if key == "" {
+		fmt.Println("cfoil-mocks: e-signature stand-in sends no Connect webhooks (CFOIL_DOCUSIGN_CONNECT_HMAC is not set)")
+		return
+	}
+	s.SetConnect(url, key)
+	fmt.Printf("cfoil-mocks: e-signature stand-in sends Connect webhooks to %s\n", url)
 }
 
 // hrisAPIKey is the Darwinbox stand-in's API key. The default is a
@@ -361,6 +379,19 @@ func demoMain(args []string) error {
 	if err != nil {
 		return err
 	}
+	port := "7070"
+	if p := os.Getenv("PORT"); p != "" {
+		port = p
+	}
+	// The demo's Connect HMAC key: a fixed demo value, used only when none
+	// is set, shared with the stand-ins through the environment. It
+	// guards nothing real.
+	if os.Getenv("CFOIL_DOCUSIGN_CONNECT_HMAC") == "" {
+		_ = os.Setenv("CFOIL_DOCUSIGN_CONNECT_HMAC", "demo-connect-key")
+	}
+	if os.Getenv("CFOIL_ESIGN_CONNECT_URL") == "" {
+		_ = os.Setenv("CFOIL_ESIGN_CONNECT_URL", "http://127.0.0.1:"+port+"/hooks/docusign")
+	}
 	// The signer and the stand-ins run as genuinely separate processes.
 	for _, role := range []string{"signer", "mocks"} {
 		c := exec.Command(self, role)
@@ -377,10 +408,6 @@ func demoMain(args []string) error {
 		}
 	}
 	fmt.Println("demo: signer and stand-ins are up")
-	port := "7070"
-	if p := os.Getenv("PORT"); p != "" {
-		port = p
-	}
 	fmt.Printf("demo: product  http://localhost:%s   stand-ins  http://localhost:7072\n", port)
 	return serveMain([]string{"-hris-poll", "30s"})
 }

@@ -165,6 +165,7 @@ func (a *App) msClock() (time.Time, int) {
 // msDay is one day's run state, rebuilt from receipts.
 type msDay struct {
 	Started, Completed, Closed bool
+	Templates                  map[string]int // greeting versions fixed by the day's first run (C11)
 }
 
 // ---------------------------------------------------------------- index
@@ -301,6 +302,7 @@ type MilestoneRun struct {
 	Eligible []string        `json:"eligible"` // passed the send-time checks
 	Skipped  []MilestoneSkip `json:"skipped"`
 	Deferred []string        `json:"deferred"` // could not be checked now; the next run tries again
+	Versions map[string]int  `json:"template_versions"`
 }
 
 // MilestoneSkip is one milestone not sent, and why.
@@ -358,8 +360,14 @@ func (a *App) runMilestones(actor, trigger string) (MilestoneRun, error) {
 	}
 	ix := newMSIndex(roster)
 	run := MilestoneRun{Date: d}
+	// C11: the greeting versions active when the day's first run started
+	// are used all day, by every later run of that day.
+	run.Versions = a.msDayState(d).Templates
+	if run.Versions == nil {
+		run.Versions = a.activeTemplateVersions()
+	}
 	if err := a.emit(core.Receipt{Action: "milestone.run.started", ActorType: actorType(actor), ActorID: actorID(actor),
-		Data: map[string]any{"date": d, "trigger": trigger, "roster": len(roster)}}); err != nil {
+		Data: map[string]any{"date": d, "trigger": trigger, "roster": len(roster), "template_versions": run.Versions}}); err != nil {
 		return run, err
 	}
 	evs := a.milestones.eventsOn(ix, day)
@@ -621,6 +629,11 @@ func (a *App) applyMilestone(r core.Receipt) {
 	case "milestone.optout.set":
 		a.msOptOut[str(r.Data, "associate_id")+"|"+str(r.Data, "event")] = r.Data["opt_out"] == true
 		return
+	case "milestone.template.published":
+		if t, ok := asJSON[MilestoneTemplate](r.Data["template"]); ok {
+			a.msTemplates[t.Key] = append(a.msTemplates[t.Key], t)
+		}
+		return
 	case "milestone.skipped":
 		ids, _ := r.Data["case_ids"].([]any)
 		for _, x := range ids {
@@ -645,6 +658,9 @@ func (a *App) applyMilestone(r core.Receipt) {
 	switch r.Action {
 	case "milestone.run.started":
 		st.Started = true
+		if v, ok := asJSON[map[string]int](r.Data["template_versions"]); ok && st.Templates == nil {
+			st.Templates = v
+		}
 	case "milestone.run.completed":
 		st.Completed = true
 	case "milestone.day.closed":

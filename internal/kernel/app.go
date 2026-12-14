@@ -138,6 +138,10 @@ type App struct {
 	msDays     map[string]*msDay // run state by date (rebuilt from milestone receipts)
 	msKeys     map[string]string // MS ids already handled: sent or skipped (rebuilt)
 	msOptOut   map[string]bool   // "<associate id>|<event type>" opted out (rebuilt)
+	// msTemplates holds every version of every greeting, oldest first:
+	// version 1 from rules/milestone_templates.json, later ones from
+	// milestone.template.published receipts.
+	msTemplates map[string][]MilestoneTemplate
 }
 
 type ChatMsg struct {
@@ -209,6 +213,7 @@ func New(cfg Config) (*App, error) {
 		acked: map[string]bool{}, hrisApplied: map[string]bool{},
 		esignSeen: map[string]bool{}, esignRead: map[string]time.Time{},
 		msDays: map[string]*msDay{}, msKeys: map[string]string{}, msOptOut: map[string]bool{},
+		msTemplates: map[string][]MilestoneTemplate{},
 	}
 	a.docs = DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
 	a.signed = DocStore{Dir: filepath.Join(cfg.DataDir, "documents", "signed"), Ext: ".pdf"}
@@ -310,6 +315,16 @@ func (a *App) loadStatics() error {
 			return err
 		}
 		a.milestones = mr
+		tm, err := LoadMilestoneTemplates(a.rulesFile("milestone_templates.json"))
+		if err != nil {
+			return err
+		}
+		for _, e := range mr.Events {
+			if len(tm[e.Key()]) == 0 {
+				return fmt.Errorf("milestones: event %s has no greeting in milestone_templates.json", e.Key())
+			}
+		}
+		a.msTemplates = tm
 	}
 	if _, err := os.Stat(a.rulesFile("joiners.json")); err == nil {
 		jr, err := LoadJoinerRules(a.rulesFile("joiners.json"))
@@ -619,7 +634,7 @@ func (a *App) apply(r core.Receipt) {
 		id := str(d, "id")
 		a.canary[id] = d
 	case "milestone.run.started", "milestone.run.completed", "milestone.run.deferred", "milestone.day.closed",
-		"milestone.skipped", "milestone.optout.set":
+		"milestone.skipped", "milestone.optout.set", "milestone.template.published":
 		a.applyMilestone(r)
 	case "model.call":
 		a.modelCalls++

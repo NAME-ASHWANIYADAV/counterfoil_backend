@@ -458,3 +458,85 @@ func TestC12OnNoticeSentByDefault(t *testing.T) {
 		t.Fatalf("on_notice skip: eligible %v, reason %q", run.Eligible, r)
 	}
 }
+
+// C13: a greeting names the day and month only: no year of birth and no
+// age, whatever the template says; a template that asks for one is refused.
+func TestC13DayAndMonthOnly(t *testing.T) {
+	e := newMilestoneApp(t, newFakeRoster(), "2026-12-16", "09:30")
+	p := person(t, "90060", "Qadir Quiet", "1990-12-16", "2016-12-16")
+	evs := e.a.milestones.eventsOn(newMSIndex([]hris.Associate{p}), mustDay(t, "2026-12-16"))
+	m, err := e.a.renderMilestoneMail(evs, p, p, e.a.activeTemplateVersions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := m.Subject + "\n" + m.Body
+	for _, bad := range []string{"1990", "36", "age"} {
+		if strings.Contains(text, bad) {
+			t.Fatalf("greeting contains %q:\n%s", bad, text)
+		}
+	}
+	if !strings.Contains(text, "16 December") || !strings.Contains(text, "10 years") || !strings.Contains(text, "Qadir") {
+		t.Fatalf("greeting lacks the day, the service years or the name:\n%s", text)
+	}
+	for _, line := range []string{"Happy {age}th birthday", "Born {dob}", "Since {birth_year}", "{years} years young"} {
+		if _, err := e.a.PublishMilestoneTemplate("meera", "birthday", "Hello {first_name}", line); err == nil {
+			t.Fatalf("template %q was accepted", line)
+		}
+	}
+}
+
+// C11: HR edits a template during the day. The version active when the
+// day's run started is the one used for the rest of that day; the next
+// day uses the new one.
+func TestC11TemplateEditedDuringDay(t *testing.T) {
+	early := person(t, "90070", "Ravi Early", "1990-12-16", "")
+	late := person(t, "90071", "Sara Late", "1991-12-16", "")
+	roster := newFakeRoster(early, late)
+	e := newMilestoneApp(t, roster, "2026-12-16", "09:00").withMailboxes(t)
+	failing := &flakyRoster{fakeRoster: roster, fail: map[string]bool{"90071": true}}
+	e.a.hrisSrc = failing
+	run, err := e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(run.Deferred) != "[MS-90071-birthday-2026]" || run.Versions["birthday"] != 1 {
+		t.Fatalf("first run: deferred %v, versions %v", run.Deferred, run.Versions)
+	}
+	v, err := e.a.PublishMilestoneTemplate("meera", "birthday", "Many happy returns, {first_name}!", "Have a lovely day on {day_month}.")
+	if err != nil || v != 2 {
+		t.Fatalf("publish: v%d, %v", v, err)
+	}
+	failing.fail = nil
+	e.clock.set(t, "2026-12-16", "11:00")
+	run, err = e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasID(run.Eligible, "MS-90071-birthday-2026") || run.Versions["birthday"] != 1 {
+		t.Fatalf("catch-up run: eligible %v, versions %v, want version 1", run.Eligible, run.Versions)
+	}
+	e.clock.set(t, "2026-12-17", "09:00")
+	run, err = e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Versions["birthday"] != 2 {
+		t.Fatalf("next day versions %v, want 2", run.Versions)
+	}
+	if _, err := e.a.PublishMilestoneTemplate("sunita", "birthday", "x", "y"); err == nil {
+		t.Fatal("the Admin desk published a template")
+	}
+}
+
+// flakyRoster fails Get for the listed associates.
+type flakyRoster struct {
+	*fakeRoster
+	fail map[string]bool
+}
+
+func (f *flakyRoster) Get(ctx context.Context, id string) (hris.Associate, error) {
+	if f.fail[id] {
+		return hris.Associate{}, fmt.Errorf("hris timeout")
+	}
+	return f.fakeRoster.Get(ctx, id)
+}

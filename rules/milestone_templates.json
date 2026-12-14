@@ -1,0 +1,12 @@
+{
+  "format": "counterfoil.milestone_templates/v1",
+  "note": "HR-approved milestone greetings, version 1. HR Admin publishes a new version from Counterfoil; each version is receipted, and a day's run uses the version active when that day's run started. Placeholders: {first_name}, {day_month} and, for work anniversaries, {years}. Nothing can name a date of birth, a birth year or an age.",
+  "templates": [
+    {"key": "birthday", "subject": "Happy birthday, {first_name}!", "line": "Wishing you a very happy birthday today, {day_month}, from all of us at TBO."},
+    {"key": "work_anniversary", "subject": "Happy work anniversary, {first_name}!", "line": "Thank you for {years} years with TBO, as of {day_month}."},
+    {"key": "work_anniversary.milestone", "subject": "{years} years at TBO, {first_name}!", "line": "Today, {day_month}, marks {years} years with TBO: a milestone worth celebrating."},
+    {"key": "birthday.manager", "subject": "A birthday in your team: {first_name}", "line": "{first_name} in your team has a birthday on {day_month}."},
+    {"key": "work_anniversary.manager", "subject": "A work anniversary in your team: {first_name}", "line": "{first_name} in your team completes {years} years with TBO on {day_month}."},
+    {"key": "combined", "subject": "A day to celebrate, {first_name}!", "line": ""}
+  ]
+}

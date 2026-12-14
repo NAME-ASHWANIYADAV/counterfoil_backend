@@ -234,7 +234,11 @@ func (a *App) ReviseOffer(caseID, byUserID string, d OfferDraft) error {
 	if hash == factStr(c, "document_hash") {
 		return fmt.Errorf("nothing changed: the document is the same")
 	}
-	round := strconv.Itoa(countRendered(a, caseID) + 1)
+	// The revision key is never reused, even after a rejected revision, so
+	// a later revision can never pick up an earlier one's address.
+	seq, _ := strconv.Atoi(factStr(c, "revise_seq"))
+	seq = max(seq, countRendered(a, caseID)) + 1
+	round := strconv.Itoa(seq)
 	if d.PersonalEmail != a.offerEmail(caseID) {
 		if err := a.addressFree(caseID, c.EmployeeID, d.PersonalEmail); err != nil {
 			return err
@@ -245,7 +249,7 @@ func (a *App) ReviseOffer(caseID, byUserID string, d OfferDraft) error {
 	} else {
 		delete(draft, "personal_email_hash")
 	}
-	facts := map[string]any{"pending_action": "revision", "revise_round": round, "revision_draft": draft, "revision_by": byUserID}
+	facts := map[string]any{"pending_action": "revision", "revise_round": round, "revise_seq": round, "revision_draft": draft, "revision_by": byUserID}
 	live := envelopeLive(factStr(c, "envelope_status"))
 	if live {
 		facts["void_step"] = "void@rev" + round
@@ -289,19 +293,30 @@ func (a *App) applyRevision(c *core.Case) bool {
 	round := factStr(c, "revise_round")
 	draft, _ := c.Facts["revision_draft"].(map[string]any)
 	by := factStr(c, "revision_by")
-	if email := a.pendingEmail(c.ID, "rev"+round); email != "" {
+	refuse := func(why string) bool {
+		a.abandonChange(c.ID, "revision "+round+" was not applied: "+why)
+		a.toOwner(c.ID, "signature", fmt.Sprintf("revision %s was not applied: %s; draft the revision again", round, why))
+		return false
+	}
+	// The address put on file must be the one the draft binds by hash.
+	email := a.pendingEmail(c.ID, "rev"+round)
+	bound := str(draft, "personal_email_hash")
+	switch {
+	case email != "" && core.Hash([]byte(email)) != bound:
+		return refuse("the pending signer address does not match the one the revision draft binds")
+	case email == "" && bound != "" && bound != factStr(c, "personal_email_hash"):
+		return refuse("the signer address the revision draft binds is not pending")
+	}
+	if email != "" {
 		if owner := a.contactOwner(email); owner != "" && owner != c.EmployeeID {
-			_ = a.emit(core.Receipt{CaseID: c.ID, StepID: "draft", Action: "case.updated", ActorType: "agent", ActorID: "kernel",
-				Data: map[string]any{"facts": map[string]any{"pending_action": "", "void_step": "", "revision_draft": ""}}})
-			a.toOwner(c.ID, "signature", fmt.Sprintf("revision %s was not applied: its signer address is now on file for %s; draft the revision again", round, owner))
-			return false
+			return refuse("its signer address is now on file for " + owner)
 		}
 		if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email}); err != nil {
 			return false
 		}
 	}
 	a.revokeMandates(c.ID, "the offer was revised")
-	n, _ := strconv.Atoi(round)
+	n := countRendered(a, c.ID) + 1
 	_ = a.emit(core.Receipt{CaseID: c.ID, StepID: "draft", Action: "offer.rendered", ActorType: "human", ActorID: by,
 		Data: map[string]any{"document_hash": draft["document_hash"], "template_version": draft["template_version"],
 			"template_sha256": draft["template_sha256"], "revision": n,
@@ -490,6 +505,7 @@ func (a *App) onChangeDecided(ap *core.Approval, granted bool, by string) error 
 			Data: map[string]any{"facts": map[string]any{"personal_email_hash": core.Hash([]byte(email))},
 				"note": "corrected signer address on file, granted under RSV-2"}})
 	case !granted && (isCorrect || strings.HasPrefix(ap.StepID, "void@")) && factStr(c, "pending_action") != "":
+		a.dropPending(c)
 		return a.emit(core.Receipt{CaseID: c.ID, StepID: ap.StepID, Action: "case.updated", ActorType: "human", ActorID: by,
 			Data: map[string]any{"facts": map[string]any{"pending_action": "", "correct_step": "", "void_step": "", "revision_draft": ""},
 				"note": "the change was rejected by HR Admin; nothing was sent"}})

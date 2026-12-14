@@ -3,6 +3,7 @@ package webapp
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"counterfoil/internal/core"
@@ -64,5 +65,17 @@ func TestAdminPersonaScoped(t *testing.T) {
 	}
 	if rec := get(s, c, "/work"); rec.Code != http.StatusOK {
 		t.Fatalf("admin GET /work = %d", rec.Code)
+	}
+}
+
+// 6.6: the persona picker names each persona's row of the HRIS file, by
+// associate ID only.
+func TestLoginShowsPersonaRows(t *testing.T) {
+	s, app := newTestServer(t)
+	body := get(s, nil, "/login").Body.String()
+	for u, id := range app.PersonaRows() {
+		if !strings.Contains(body, "HRIS row "+id) {
+			t.Fatalf("login page lacks %s's row %s", u, id)
+		}
 	}
 }

@@ -80,7 +80,8 @@ type App struct {
 	users       map[string]core.User
 	employees   map[string]core.Employee
 	reserved    []ReservedDef
-	fields      *FieldPolicy // policy/fields.json, beside the reserved floor
+	fields      *FieldPolicy      // policy/fields.json, beside the reserved floor
+	personas    map[string]string // user id -> HRIS associate id (rules/personas.json)
 	packages    map[string]*Package
 	cases       map[string]*core.Case
 	approvals   map[string]*core.Approval
@@ -310,6 +311,9 @@ func (a *App) loadStatics() error {
 		return err
 	}
 	a.fields = fp
+	if a.personas, err = loadPersonas(a.rulesFile("personas.json")); err != nil {
+		return err
+	}
 	rp, err := LoadRules(a.cfg.RulesPath)
 	if err != nil {
 		return fmt.Errorf("rules: %w", err)

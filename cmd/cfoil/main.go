@@ -13,6 +13,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -63,6 +64,8 @@ func main() {
 		err = VerifyMain(args)
 	case "hris-check":
 		err = hrisCheckMain(args)
+	case "personas":
+		err = personasMain(args)
 	case "version":
 		fmt.Println("counterfoil 0.1.0 (prototype)")
 	default:
@@ -83,7 +86,8 @@ func usage() {
   cfoil mocks   [-listen :7072] the target stand-ins
   cfoil check   <package dir>   admission check for a service package
   cfoil verify  -dir export     offline audit verifier
-  cfoil hris-check [xlsx]       HRIS workbook summary (default $CFOIL_HRIS_XLSX)`)
+  cfoil hris-check [xlsx]       HRIS workbook summary (default $CFOIL_HRIS_XLSX)
+  cfoil personas [xlsx]         suggest rules/personas.json from the workbook (IDs only)`)
 }
 
 func repoRoot() string {
@@ -501,5 +505,45 @@ func VerifyMain(args []string) error {
 	if pass != len(checks) {
 		os.Exit(1)
 	}
+	return nil
+}
+
+// personasMain suggests rules/personas.json: a workbook row for each
+// persona in rules/users.json, by associate ID only. It prints IDs, never
+// names or other values.
+func personasMain(args []string) error {
+	path := os.Getenv("CFOIL_HRIS_XLSX")
+	if len(args) > 0 {
+		path = args[0]
+	}
+	if path == "" {
+		return fmt.Errorf("usage: cfoil personas <xlsx> (or set CFOIL_HRIS_XLSX)")
+	}
+	assocs, _, err := hris.LoadWorkbook(path)
+	if err != nil {
+		return err
+	}
+	b, err := os.ReadFile(filepath.Join(repoRoot(), "rules", "users.json"))
+	if err != nil {
+		return err
+	}
+	var users []core.User
+	if err := json.Unmarshal(b, &users); err != nil {
+		return err
+	}
+	byRole := hris.SuggestPersonas(assocs)
+	rows := map[string]string{}
+	for _, u := range users {
+		if id := byRole[u.Role]; id != "" {
+			rows[u.ID] = id
+			delete(byRole, u.Role)
+		}
+	}
+	out, _ := json.MarshalIndent(map[string]any{
+		"format": "counterfoil.personas/v1",
+		"note":   "Each demo persona's row in the HRIS file, by associate ID only. The row is read at run time from CFOIL_HRIS_XLSX; no row data is kept here. Suggested by `cfoil personas`.",
+		"rows":   rows,
+	}, "", "  ")
+	fmt.Println(string(out))
 	return nil
 }

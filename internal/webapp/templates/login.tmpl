@@ -40,7 +40,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
           <input type="hidden" name="user" value="{{.ID}}">
           <button class="persona">
             <span class="av">{{slice .Name 0 1}}</span>
-            <span><span class="nm">{{.Name}}</span><br><span class="tt">{{.Title}}</span></span>
+            <span><span class="nm">{{.Name}}</span><br><span class="tt">{{.Title}}{{with index $.Data.Rows .ID}} · HRIS row {{.}}{{end}}</span></span>
             <span class="rolechip {{if or (eq .Role "manager") (eq .Role "payroll")}}amber{{end}}">{{.Role}}</span>
           </button>
         </form>

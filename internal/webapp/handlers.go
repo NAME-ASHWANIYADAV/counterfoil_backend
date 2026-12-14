@@ -101,6 +101,7 @@ func (s *Server) routes() {
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	type vm struct {
 		Users []core.User
+		Rows  map[string]string // persona -> HRIS associate id
 		Tape  []core.Receipt
 		Seq   int64
 		Head  string
@@ -108,7 +109,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	users := s.app.Users()
 	order := map[string]int{"leaver": 0, "manager": 1, "payroll": 2, "hrops": 3, "hradmin": 4, "auditor": 5, "admin": 6, "it": 7}
 	sort.SliceStable(users, func(i, j int) bool { return order[users[i].Role] < order[users[j].Role] })
-	v := vm{Users: users}
+	v := vm{Users: users, Rows: s.app.PersonaRows()}
 	// The ledger, live: the login proves the product before anyone signs
 	// in — the last few receipts and the chain head, real, not staged.
 	all := s.app.Receipts(0, "")

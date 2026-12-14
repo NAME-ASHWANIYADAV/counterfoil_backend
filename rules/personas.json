@@ -1,0 +1,13 @@
+{
+  "format": "counterfoil.personas/v1",
+  "note": "Each demo persona's row in the HRIS file, by associate ID only. The row is read at run time from CFOIL_HRIS_XLSX; no row data is kept here. Suggested by `cfoil personas`.",
+  "rows": {
+    "arjun": "50064",
+    "dev": "53757",
+    "imran": "50858",
+    "kavita": "51409",
+    "meera": "52136",
+    "riya": "50277",
+    "sunita": "50491"
+  }
+}

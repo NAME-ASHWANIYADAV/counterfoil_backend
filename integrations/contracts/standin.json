@@ -25,6 +25,33 @@
       "lag_seconds": 0,
       "params": {"path": "/directory/disable", "collection": "directory/users", "probe": "/directory/users/{field}", "probe_field": "email", "probe_status": "disabled"}
     },
+    "directory.account.create": {
+      "identity_fields": [],
+      "write_fields": ["employee_id","email","name","enabled"],
+      "idempotency": "native_key",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/directory/users", "collection": "directory/users"}
+    },
+    "directory.account.enable": {
+      "identity_fields": [],
+      "write_fields": ["employee_id","email"],
+      "idempotency": "convergent",
+      "read_back": "state_probe",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/directory/enable", "collection": "directory/users", "probe": "/directory/users/{field}", "probe_field": "email", "probe_status": "enabled"}
+    },
+    "mail.send": {
+      "identity_fields": [],
+      "write_fields": ["employee_id","type","name","email","due"],
+      "idempotency": "native_key",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/mail/messages", "collection": "mail/messages"}
+    },
     "cards.revoke": {
       "identity_fields": [],
       "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],

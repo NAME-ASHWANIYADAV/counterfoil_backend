@@ -48,6 +48,7 @@ type StepDef struct {
 	Effect       *EffectDef    `json:"effect,omitempty"`
 	Optional     bool          `json:"optional,omitempty"` // e.g. exit survey
 	Escalate     bool          `json:"escalate,omitempty"` // human input runs the escalation ladder
+	Requires     string        `json:"requires,omitempty"` // eligibility the case must hold (kit | account), else skipped
 	// Forbidden in a safe package; the checker refuses them. Present in
 	// the struct so a hostile package is *parsed* and then refused.
 	ApproveIfSilent bool `json:"approve_if_silent,omitempty"`

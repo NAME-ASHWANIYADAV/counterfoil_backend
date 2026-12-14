@@ -108,9 +108,9 @@ hash check and is refused with a receipt.
   issues a certificate hash; **two named people** activate exactly that hash. The
   onboarding package ships inactive so activation can be shown live — and once active,
   it RUNS: HR opens a real onboarding case from a signed offer (People → Start
-  onboarding), the duplicate-hire check reads the directory live, the offer is a reserved
-  decision (RSV-2) with its own mandate, and the provisioning effects walk the same
-  warrant path to `attributed`. Two journeys, one kernel, zero core files changed.
+  onboarding) or the HRIS opens one for a pending joiner, a default kit comes from the
+  kit rules for HR Ops to confirm, and the provisioning effects walk the same warrant
+  path to `attributed`. Two journeys, one kernel, zero core files changed.
 - **Reserved list as configuration.** The brief's six reserved decisions are a floor HR
   can add to but never remove ([policy/reserved.json](policy/reserved.json)).
 - **Canaries.** Seven probes re-test the guards on demand — a forged mandate, a tampered

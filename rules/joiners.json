@@ -1,0 +1,33 @@
+{
+  "format": "counterfoil.joiners/v1",
+  "note": "Joiner readiness rules HR changes without a code change. Kits: the first rule whose every listed field matches wins; an empty list matches anything. When no rule matches (for example Band TBD), HR Ops chooses: a kit is never guessed. Eligibility is per contract type; a type not listed gets default.",
+  "upn_domain": "corp.example",
+  "urgent_within_working_days": 3,
+  "kits": [
+    {
+      "id": "tech-dev",
+      "title": "Developer laptop kit",
+      "match": {"l1_units": ["Technology"], "bands": ["B1", "B2", "B3", "B4"]},
+      "items": ["Developer laptop (32 GB)", "Headset", "Laptop bag"]
+    },
+    {
+      "id": "standard",
+      "title": "Standard laptop kit",
+      "match": {"bands": ["B1", "B2", "B3", "B4", "B5", "B6"]},
+      "items": ["Standard laptop (16 GB)", "Headset", "Laptop bag"]
+    },
+    {
+      "id": "leadership",
+      "title": "Leadership kit",
+      "match": {"bands": ["L1", "L2", "L3"]},
+      "items": ["Lightweight laptop (32 GB)", "Headset", "Docking station"]
+    }
+  ],
+  "eligibility": {
+    "Employee": {"kit": true, "account": true},
+    "Trainee": {"kit": true, "account": true},
+    "Consultant": {"kit": false, "account": true},
+    "Third Party": {"kit": false, "account": false}
+  },
+  "default_eligibility": {"kit": true, "account": true}
+}

@@ -85,6 +85,8 @@ type App struct {
 	timerMu  sync.Mutex        // serialises firing
 	esc      *EscalationRules  // ladder timings (rules/escalation.json)
 	acked    map[string]bool   // task ids acknowledged by their owner
+	joiners  *JoinerRules      // kit rules and eligibility (rules/joiners.json); nil if absent
+	contacts *core.Log         // personal contact details: kept out of receipts
 
 	hrisSeen   map[string]bool // event keys already receipted (rebuilt on replay)
 	hrisHeld   []intake.Event  // held by the circuit breaker (memory; guarded by mu)
@@ -140,8 +142,12 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	contacts, err := core.OpenLog(filepath.Join(cfg.DataDir, "contacts.jsonl"))
+	if err != nil {
+		return nil, err
+	}
 	a := &App{
-		cfg: cfg, chain: chain, ledger: led, chat: chat, svy: svy,
+		cfg: cfg, chain: chain, ledger: led, chat: chat, svy: svy, contacts: contacts,
 		adapters: reg, faults: faults,
 		users: map[string]core.User{}, employees: map[string]core.Employee{},
 		packages: map[string]*Package{}, cases: map[string]*core.Case{},
@@ -183,7 +189,7 @@ func New(cfg Config) (*App, error) {
 
 // Close releases the open log files.
 func (a *App) Close() error {
-	return errors.Join(a.chain.Close(), a.ledger.Close(), a.chat.Close(), a.svy.Close())
+	return errors.Join(a.chain.Close(), a.ledger.Close(), a.chat.Close(), a.svy.Close(), a.contacts.Close())
 }
 
 func (a *App) loadStatics() error {
@@ -228,6 +234,13 @@ func (a *App) loadStatics() error {
 		return fmt.Errorf("escalation: %w", err)
 	}
 	a.esc = esc
+	if _, err := os.Stat(a.rulesFile("joiners.json")); err == nil {
+		jr, err := LoadJoinerRules(a.rulesFile("joiners.json"))
+		if err != nil {
+			return fmt.Errorf("joiners: %w", err)
+		}
+		a.joiners = jr
+	}
 	dirs, err := os.ReadDir(a.cfg.ExtDir)
 	if err != nil {
 		return fmt.Errorf("extensions: %w", err)

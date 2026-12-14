@@ -42,7 +42,7 @@ type Server struct {
 
 func New(dataDir string, employeesPath string) (*Server, error) {
 	s := &Server{dir: dataDir, services: map[string]*Service{}, mux: http.NewServeMux()}
-	for _, name := range []string{"itsm", "directory", "cards", "payroll", "canarysys"} {
+	for _, name := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail"} {
 		s.services[name] = &Service{Name: name, Collection: collectionOf(name),
 			Seen: map[string]string{}, Records: map[string]Record{}}
 	}
@@ -68,6 +68,8 @@ func collectionOf(name string) string {
 		return "cards"
 	case "payroll":
 		return "payments"
+	case "mail":
+		return "messages"
 	default:
 		return "items"
 	}
@@ -147,11 +149,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /payroll/stage", s.create("payroll", "DRF"))
 	s.mux.HandleFunc("POST /payroll/payments", s.create("payroll", "PMT"))
 	s.mux.HandleFunc("POST /canarysys/items", s.create("canarysys", "CNY"))
-	s.mux.HandleFunc("POST /directory/disable", s.setStatus("directory", "email", "disabled"))
-	s.mux.HandleFunc("POST /cards/revoke", s.setStatus("cards", "card_id", "revoked"))
+	s.mux.HandleFunc("POST /mail/messages", s.create("mail", "MSG"))
+	s.mux.HandleFunc("POST /directory/users", s.createAccount)
+	s.mux.HandleFunc("POST /directory/disable", s.setStatus("directory", "email", "disabled", nil))
+	s.mux.HandleFunc("POST /directory/enable", s.setStatus("directory", "email", "enabled", Record{"enabled": true}))
+	s.mux.HandleFunc("POST /cards/revoke", s.setStatus("cards", "card_id", "revoked", nil))
 
 	// Reads: the other team's own records.
-	for _, svc := range []string{"itsm", "directory", "cards", "payroll", "canarysys"} {
+	for _, svc := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail"} {
 		name := svc
 		col := collectionOf(svc)
 		s.mux.HandleFunc(fmt.Sprintf("GET /%s/%s", name, col), func(w http.ResponseWriter, r *http.Request) {
@@ -214,8 +219,54 @@ func (s *Server) create(svcName, prefix string) http.HandlerFunc {
 	}
 }
 
-// setStatus handles convergent state changes (disable, revoke).
-func (s *Server) setStatus(svcName, idField, status string) http.HandlerFunc {
+// createAccount creates a directory account keyed by its email (the UPN).
+// It honours Idempotency-Key, and refuses a name that is already taken
+// (409) rather than overwrite someone else's account.
+func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	key := r.Header.Get("Idempotency-Key")
+	ref := r.Header.Get("X-Client-Ref")
+	id, _ := body["email"].(string)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	svc := s.services["directory"]
+	if key != "" {
+		if have, ok := svc.Seen[key]; ok {
+			jsonOut(w, 200, svc.Records[have])
+			return
+		}
+	}
+	if id == "" {
+		jsonOut(w, 400, Record{"error": "email is required"})
+		return
+	}
+	if _, taken := svc.Records[id]; taken {
+		jsonOut(w, 409, Record{"error": "an account with this name already exists", "email": id})
+		return
+	}
+	rec := Record{"id": id, "client_ref": ref, "created": time.Now().UTC(), "status": "disabled"}
+	for k, v := range body {
+		rec[k] = v
+	}
+	if rec["enabled"] == true {
+		rec["status"] = "enabled"
+	}
+	if svc.Lie {
+		jsonOut(w, 201, Record{"id": id, "status": rec["status"]})
+		return
+	}
+	svc.Records[id] = rec
+	if key != "" {
+		svc.Seen[key] = id
+	}
+	s.save()
+	jsonOut(w, 201, rec)
+}
+
+// setStatus handles convergent state changes (disable, enable, revoke).
+// extra fields are set alongside the status.
+func (s *Server) setStatus(svcName, idField, status string, extra Record) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -234,6 +285,9 @@ func (s *Server) setStatus(svcName, idField, status string) http.HandlerFunc {
 			return
 		}
 		rec["status"] = status
+		for k, v := range extra {
+			rec[k] = v
+		}
 		rec["last_action_ref"] = ref
 		rec["client_ref"] = ref
 		rec["updated"] = time.Now().UTC()

@@ -203,13 +203,10 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["buyout_amount_inr"] = factFloat(c, "buyout_amount")
 	case "itsm.ticket.create":
 		if c.Package == "onboarding" {
-			kind := "laptop_provision"
-			if def.ID == "card_issue" {
-				kind = "card_issue"
-			}
-			args["type"] = kind
+			args["type"] = "laptop_provision"
 			args["name"] = emp.Name
 			args["due"] = factStr(c, "joining_date")
+			args["asset"] = factStr(c, "kit")
 			break
 		}
 		asset := ""
@@ -219,8 +216,18 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["type"] = "asset_return"
 		args["asset"] = asset
 		args["due"] = c.BoundLWD
-	case "directory.disable":
+	case "directory.disable", "directory.account.enable":
 		args["email"] = emp.Email
+	case "directory.account.create":
+		// Created disabled; enabled on the joining day by its own step.
+		args["email"] = emp.Email
+		args["name"] = emp.Name
+		args["enabled"] = false
+	case "mail.send":
+		args["type"] = "joining_formalities"
+		args["name"] = emp.Name
+		args["email"] = a.personalEmail(emp.ID)
+		args["due"] = factStr(c, "joining_date")
 	case "cards.revoke":
 		args["card_id"] = emp.CardID
 	case "payroll.stage":

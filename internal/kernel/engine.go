@@ -94,6 +94,13 @@ func (a *App) Evaluate(caseID string) {
 		if !a.depsMet(c, p, def) {
 			continue
 		}
+		if def.Requires != "" {
+			if ok, why := a.eligible(c, def.Requires); !ok {
+				a.setStep(c.ID, def.ID, core.StepSkipped, "agent:eligibility", false, "", why+" (rules/joiners.json)")
+				c, _ = a.Case(caseID)
+				continue
+			}
+		}
 		if def.At == "lwd" && c.BoundLWD != "" {
 			if fdate(time.Now()) < c.BoundLWD {
 				continue // the cut-off has not arrived
@@ -465,7 +472,18 @@ func (a *App) createTask(c *core.Case, def StepDef) {
 	a.setStep(c.ID, def.ID, core.StepWaiting, "", false, "", "waiting: "+def.Title)
 }
 
+// CompleteTask completes a waiting human input. A kit confirmation goes
+// through ConfirmKit, which needs a kit to confirm.
 func (a *App) CompleteTask(taskID, userID string, note string) error {
+	if t, ok := a.taskByID(taskID); ok {
+		if def, _ := a.stepDef(t.CaseID, t.StepID); def.Impl == "kit_confirm" {
+			return a.ConfirmKit(taskID, userID, "")
+		}
+	}
+	return a.completeTask(taskID, userID, note)
+}
+
+func (a *App) completeTask(taskID, userID string, note string) error {
 	a.mu.Lock()
 	t, ok := a.tasks[taskID]
 	if !ok || !t.Open {
@@ -720,6 +738,10 @@ func (a *App) runImpl(caseID string, def StepDef) {
 		update(map[string]any{"notice": nf})
 		a.markStepDone(caseID, def, "agent:notice_calc", false, "",
 			fmt.Sprintf("notice %dd; earliest LWD %s", nf.NoticeDays, nf.EarliestLWD))
+	case "kit_rule":
+		facts, note := a.kitRule(c)
+		update(facts)
+		a.markStepDone(caseID, def, "agent:kit_rule", false, "", note)
 	case "approval_pack":
 		// The fact sheet is assembled by code from typed facts. A model
 		// may later phrase it; it can never add or change a number.

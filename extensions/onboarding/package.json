@@ -1,228 +1,125 @@
 {
  "format": "counterfoil.package/v1",
  "name": "onboarding",
- "version": "1.0.0",
- "service_line": "Employee onboarding",
- "description": "Offer to day one on the same kernel: 16 steps, one reserved decision (RSV-2 extend offer). Ships inactive: a named HR administrator and a second person activate it after cfoil check passes \u2014 zero core files change.",
+ "version": "2.0.0",
+ "service_line": "Joiner readiness",
+ "description": "From a pending joiner in the HRIS to a ready first day: kit from the rules and confirmed by HR Ops, laptop ticket, account created disabled, joining mail, readiness check, account enabled on the day. Actions are vendor-neutral; integrations/bindings.json decides which system carries each. Ships inactive: a named HR administrator and a second person activate it after cfoil check passes.",
  "steps": [
   {
    "id": "intake",
    "n": 1,
-   "title": "Candidate record opened from the signed offer",
+   "title": "Joiner case opened",
    "kind": "agent",
    "impl": "intake",
    "auto": false
   },
   {
-   "id": "records",
+   "id": "kit",
    "n": 2,
-   "title": "Record checks: identity fields present, duplicates reconciled",
+   "title": "Default kit from the kit rules (Band, Unit, contract type)",
    "kind": "rule",
-   "impl": "records_check",
+   "impl": "kit_rule",
    "auto": true,
-   "depends_on": [
-    "intake"
-   ]
+   "depends_on": ["intake"]
   },
   {
-   "id": "offer",
+   "id": "kit_confirm",
    "n": 3,
-   "title": "Offer extended by a named person",
-   "kind": "approval",
-   "reserved": "RSV-2",
-   "approver_role": "hradmin",
+   "title": "HR Ops confirms the kit",
+   "kind": "human_input",
+   "impl": "kit_confirm",
+   "role": "hrops",
+   "escalate": true,
    "auto": false,
-   "depends_on": [
-    "records"
-   ]
-  },
-  {
-   "id": "accept_track",
-   "n": 4,
-   "title": "Acceptance tracked; joining date confirmed",
-   "kind": "rule",
-   "impl": "approval_pack",
-   "auto": true,
-   "depends_on": [
-    "offer"
-   ]
+   "depends_on": ["kit"]
   },
   {
    "id": "it_ticket",
+   "n": 4,
+   "title": "Laptop and accessories ticket",
+   "kind": "effect",
+   "auto": true,
+   "optional": true,
+   "requires": "kit",
+   "depends_on": ["kit_confirm"],
+   "effect": {
+    "action": "itsm.ticket.create",
+    "target": "itsm",
+    "read_back": {"strategy": "attributed", "collection": "itsm/tickets"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "compensable"
+   }
+  },
+  {
+   "id": "account",
    "n": 5,
-   "title": "Laptop provisioning ticket with IT",
+   "title": "Account created disabled",
    "kind": "effect",
    "auto": true,
-   "depends_on": [
-    "accept_track"
-   ],
+   "optional": true,
+   "requires": "account",
+   "depends_on": ["kit_confirm"],
    "effect": {
-    "action": "itsm.ticket.create",
-    "target": "itsm",
-    "path": "/itsm/tickets",
-    "read_back": {
-     "strategy": "attributed",
-     "collection": "itsm/tickets"
-    },
+    "action": "directory.account.create",
+    "target": "directory",
+    "read_back": {"strategy": "attributed", "collection": "directory/users"},
     "required_evidence": "attributed",
     "retry_safe": true,
     "reversibility": "compensable"
    }
   },
   {
-   "id": "card_issue",
+   "id": "welcome_mail",
    "n": 6,
-   "title": "Access card prepared by Admin",
+   "title": "Joining-formalities mail to the personal address",
    "kind": "effect",
    "auto": true,
-   "depends_on": [
-    "accept_track"
-   ],
+   "depends_on": ["kit_confirm"],
    "effect": {
-    "action": "itsm.ticket.create",
-    "target": "itsm",
-    "path": "/itsm/tickets",
-    "read_back": {
-     "strategy": "attributed",
-     "collection": "itsm/tickets"
-    },
+    "action": "mail.send",
+    "target": "mail",
+    "read_back": {"strategy": "attributed", "collection": "mail/messages"},
     "required_evidence": "attributed",
     "retry_safe": true,
-    "reversibility": "compensable"
+    "reversibility": "irreversible"
    }
-  },
-  {
-   "id": "payroll_setup",
-   "n": 7,
-   "title": "Payroll setup staged",
-   "kind": "effect",
-   "auto": true,
-   "depends_on": [
-    "accept_track"
-   ],
-   "effect": {
-    "action": "payroll.stage",
-    "target": "payroll",
-    "path": "/payroll/stage",
-    "read_back": {
-     "strategy": "attributed",
-     "collection": "payroll/payments"
-    },
-    "required_evidence": "attributed",
-    "retry_safe": true,
-    "reversibility": "reversible"
-   }
-  },
-  {
-   "id": "docs",
-   "n": 8,
-   "title": "Joining documents collected",
-   "kind": "human_input",
-   "role": "hrops",
-   "auto": false,
-   "depends_on": [
-    "accept_track"
-   ]
-  },
-  {
-   "id": "buddy",
-   "n": 9,
-   "title": "Buddy and manager briefed",
-   "kind": "rule",
-   "impl": "approval_pack",
-   "auto": true,
-   "depends_on": [
-    "accept_track"
-   ]
   },
   {
    "id": "day1_check",
-   "n": 10,
-   "title": "Day-one readiness re-checked against each system's own record",
+   "n": 7,
+   "title": "Readiness re-checked against each system's own record",
    "kind": "rule",
    "impl": "clearance",
    "auto": true,
-   "depends_on": [
-    "it_ticket",
-    "card_issue"
-   ]
+   "depends_on": ["it_ticket", "account", "welcome_mail"]
   },
   {
-   "id": "welcome",
-   "n": 11,
-   "title": "Welcome note and schedule issued",
+   "id": "enable",
+   "n": 8,
+   "title": "Account enabled on the joining day",
    "kind": "effect",
    "auto": true,
-   "depends_on": [
-    "day1_check"
-   ],
+   "optional": true,
+   "requires": "account",
+   "depends_on": ["account"],
    "effect": {
-    "action": "document.issue",
-    "target": "internal",
-    "read_back": {
-     "strategy": "none",
-     "justification": "cfoil is the system of record for its own documents"
-    },
-    "required_evidence": "internal",
+    "action": "directory.account.enable",
+    "target": "directory",
+    "read_back": {"strategy": "attributed", "collection": "directory/users"},
+    "required_evidence": "attributed",
     "retry_safe": true,
     "reversibility": "reversible"
    }
   },
   {
-   "id": "probation_plan",
-   "n": 12,
-   "title": "Probation goals drafted for the manager",
-   "kind": "rule",
-   "impl": "approval_pack",
-   "auto": true,
-   "depends_on": [
-    "accept_track"
-   ]
-  },
-  {
-   "id": "manager_confirm",
-   "n": 13,
-   "title": "Manager confirms the first-week plan",
-   "kind": "human_input",
-   "role": "manager",
-   "auto": false,
-   "depends_on": [
-    "probation_plan"
-   ]
-  },
-  {
-   "id": "survey",
-   "n": 14,
-   "title": "Week-one check-in captured (optional)",
-   "kind": "human_input",
-   "role": "hrops",
-   "auto": false,
-   "optional": true,
-   "depends_on": [
-    "welcome"
-   ]
-  },
-  {
-   "id": "monitor",
-   "n": 15,
-   "title": "Readiness clocks watched until each closes",
-   "kind": "rule",
-   "impl": "deadline_monitor",
-   "auto": true,
-   "depends_on": [
-    "welcome"
-   ]
-  },
-  {
    "id": "close",
-   "n": 16,
+   "n": 9,
    "title": "Case closed with its closure statement",
    "kind": "rule",
    "impl": "close_case",
    "auto": true,
-   "depends_on": [
-    "monitor"
-   ]
+   "depends_on": ["day1_check", "enable"]
   }
  ]
 }

@@ -26,9 +26,11 @@ type OfferInput struct {
 	MonthlyGross float64
 }
 
-// StartOnboarding mints the candidate's employee record and opens the
-// onboarding case. byUserID is the HR person entering the offer; their
-// name goes on the intake receipt.
+// StartOnboarding mints the candidate's employee record from a signed
+// offer entered by HR and opens a joiner case on the same journey an HRIS
+// joiner takes. byUserID is the HR person entering the offer; their name
+// goes on the intake receipt. The email entered is the candidate's own
+// address: the work account gets its name from the naming rule.
 func (a *App) StartOnboarding(byUserID string, in OfferInput) (string, error) {
 	p, ok := a.PackageByName("onboarding")
 	if !ok {
@@ -53,7 +55,7 @@ func (a *App) StartOnboarding(byUserID string, in OfferInput) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("joining date: %w", err)
 	}
-	if jd.Before(time.Now().Truncate(24 * time.Hour)) {
+	if jd.Before(a.today()) {
 		return "", fmt.Errorf("joining date %s is in the past", in.JoiningDate)
 	}
 	if _, ok := a.Employee(in.ManagerID); !ok {
@@ -64,44 +66,209 @@ func (a *App) StartOnboarding(byUserID string, in OfferInput) (string, error) {
 			return "", fmt.Errorf("an employee record already holds %s (%s)", in.Email, e.ID)
 		}
 	}
-
 	n := a.next("employee")
-	emp := core.Employee{
-		ID: fmt.Sprintf("EMP-%04d", 2000+n), Name: in.Name, Email: in.Email,
-		Title: in.Title, ManagerID: in.ManagerID, Location: in.Location,
-		JoinDate: in.JoiningDate, MonthlyGross: in.MonthlyGross, BasicShare: 0.4,
-		PayrollID: fmt.Sprintf("PR-%04d", 2000+n),
-	}
-	if err := a.emit(core.Receipt{
-		Action: "employee.created", ActorType: "human", ActorID: byUserID,
-		Data: map[string]any{"employee": emp,
-			"note": "candidate record minted from the signed offer, entered by " + a.userName(byUserID)},
-	}); err != nil {
+	id := fmt.Sprintf("ONB-%04d", a.next("case"))
+	err = a.OpenJoinerCase(JoinerInput{
+		CaseID: id, EmployeeID: fmt.Sprintf("EMP-%04d", 2000+n), Name: in.Name, PersonalEmail: in.Email,
+		Title: in.Title, ManagerID: in.ManagerID, Location: in.Location, DOJ: in.JoiningDate,
+		MonthlyGross: in.MonthlyGross, ContractType: "Employee", Source: "signed offer", ByUserID: byUserID,
+		Facts: map[string]any{"offer_title": in.Title, "offer_gross_inr": in.MonthlyGross, "manager_id": in.ManagerID},
+	})
+	if err != nil {
 		return "", err
 	}
+	return id, nil
+}
 
-	id := fmt.Sprintf("ONB-%04d", a.next("case"))
+// JoinerInput is what a joiner case opens from: an HRIS record or an offer
+// entered by HR. Typed and validated; a model never fills these.
+type JoinerInput struct {
+	CaseID        string
+	EmployeeID    string // Associate ID for HRIS joiners
+	Name          string
+	PersonalEmail string // kept in the contacts side store, never in receipts
+	Title         string
+	ManagerID     string
+	Location      string
+	DOJ           string // YYYY-MM-DD
+	MonthlyGross  float64
+	Band          string
+	L1Unit        string
+	ContractType  string
+	Source        string         // "hris" | "signed offer" | ...
+	HRISKey       string         // the intake event that opened the case
+	ByUserID      string         // the HR person, when a person entered it
+	Facts         map[string]any // extra facts for the case
+}
+
+// contactRecord is one entry of the contacts side store: personal contact
+// details stay out of the exportable receipts; the receipt carries a hash.
+type contactRecord struct {
+	EmployeeID    string `json:"employee_id"`
+	PersonalEmail string `json:"personal_email"`
+}
+
+// OpenJoinerCase opens a joiner case. A case that already exists is left
+// as it is (A3: the same joiner seen twice opens one case).
+func (a *App) OpenJoinerCase(in JoinerInput) error {
+	p, ok := a.PackageByName("onboarding")
+	if !ok || !p.Active {
+		return fmt.Errorf("REFUSED: the onboarding package is not active")
+	}
+	if a.joiners == nil {
+		return fmt.Errorf("no joiner rules loaded (rules/joiners.json)")
+	}
+	if _, exists := a.Case(in.CaseID); exists {
+		return nil
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if in.CaseID == "" || in.EmployeeID == "" || in.Name == "" {
+		return fmt.Errorf("a joiner needs a case id, an employee id and a name")
+	}
+	if _, err := parseDate(in.DOJ); err != nil {
+		return fmt.Errorf("date of joining: %w", err)
+	}
+	actorType, actorID := "system", "intake"
+	if in.ByUserID != "" {
+		actorType, actorID = "human", in.ByUserID
+	}
+	if _, known := a.Employee(in.EmployeeID); !known {
+		emp := core.Employee{
+			ID: in.EmployeeID, Name: in.Name, Email: a.joiners.UPN(in.Name), Title: in.Title,
+			ManagerID: in.ManagerID, Location: in.Location, JoinDate: in.DOJ, MonthlyGross: in.MonthlyGross,
+		}
+		data := map[string]any{"employee": emp, "note": "joiner record opened from " + in.Source}
+		if in.PersonalEmail != "" {
+			if err := a.contacts.Append(contactRecord{EmployeeID: emp.ID, PersonalEmail: in.PersonalEmail}); err != nil {
+				return err
+			}
+			data["personal_email_hash"] = core.Hash([]byte(in.PersonalEmail))
+		}
+		if err := a.emit(core.Receipt{Action: "employee.created", ActorType: actorType, ActorID: actorID, Data: data}); err != nil {
+			return err
+		}
+	}
+	facts := map[string]any{
+		"joining_date": in.DOJ, "band": in.Band, "l1_unit": in.L1Unit,
+		"contract_type": in.ContractType, "source": in.Source,
+	}
+	for k, v := range in.Facts {
+		facts[k] = v
+	}
 	c := core.Case{
-		ID: id, Package: "onboarding", EmployeeID: emp.ID, Status: core.CaseOpen,
-		OpenedAt: time.Now().UTC(), Steps: map[string]*core.StepState{},
-		Facts: map[string]any{
-			"offer_title": in.Title, "offer_gross_inr": in.MonthlyGross,
-			"joining_date": in.JoiningDate, "manager_id": in.ManagerID,
-		},
+		ID: in.CaseID, Package: "onboarding", EmployeeID: in.EmployeeID, Status: core.CaseOpen,
+		OpenedAt: time.Now().UTC(), Steps: map[string]*core.StepState{}, Facts: facts,
 	}
 	for _, s := range p.Manifest.Steps {
 		c.Steps[s.ID] = &core.StepState{ID: s.ID, N: s.N, Status: core.StepPending}
 	}
-	if err := a.emit(core.Receipt{
-		CaseID: id, Action: "case.opened", ActorType: "human", ActorID: byUserID,
-		Data: map[string]any{"case": c, "note": "onboarding opened from a signed offer"},
-	}); err != nil {
-		return "", err
+	data := map[string]any{"case": c, "note": "joiner case opened from " + in.Source}
+	if in.HRISKey != "" {
+		data["hris_key"] = in.HRISKey
 	}
-	a.setStep(id, "intake", core.StepDone, "agent:intake", false, "",
-		"candidate record opened from the signed offer (entered by "+a.userName(byUserID)+")")
-	a.Evaluate(id)
-	return id, nil
+	if err := a.emit(core.Receipt{CaseID: c.ID, Action: "case.opened", ActorType: actorType, ActorID: actorID, Data: data}); err != nil {
+		return err
+	}
+	who := "the HRIS"
+	if in.ByUserID != "" {
+		who = a.userName(in.ByUserID)
+	}
+	a.setStep(c.ID, "intake", core.StepDone, "agent:intake", false, "", "joiner case opened from "+in.Source+" ("+who+")")
+	a.Evaluate(c.ID)
+	return nil
+}
+
+// personalEmail reads a joiner's personal address from the contacts store.
+func (a *App) personalEmail(empID string) string {
+	recs, _ := core.ReadAll[contactRecord](a.contacts.Path())
+	out := ""
+	for _, r := range recs {
+		if r.EmployeeID == empID {
+			out = r.PersonalEmail
+		}
+	}
+	return out
+}
+
+// kitRule proposes the default kit from rules/joiners.json and records the
+// contract type's eligibility (S13). No match proposes nothing: HR Ops
+// chooses (A9).
+func (a *App) kitRule(c *core.Case) (map[string]any, string) {
+	ct := factStr(c, "contract_type")
+	el, listed := a.joiners.EligibilityFor(ct)
+	facts := map[string]any{"eligible_kit": el.Kit, "eligible_account": el.Account, "eligibility_listed": listed}
+	var note string
+	switch k, ok := a.joiners.MatchKit(factStr(c, "band"), factStr(c, "l1_unit"), ct); {
+	case !el.Kit:
+		facts["kit_proposal"] = "none"
+		note = fmt.Sprintf("contract type %q is not eligible for a kit (rules/joiners.json); HR Ops confirms", ct)
+	case ok:
+		facts["kit_proposal"] = k.ID
+		note = fmt.Sprintf("default kit %s (%s) from the kit rules; HR Ops confirms", k.ID, k.Title)
+	default:
+		facts["kit_proposal"] = ""
+		note = fmt.Sprintf("no kit rule matches band %q, unit %q, contract type %q: HR Ops chooses the kit (never guessed)",
+			factStr(c, "band"), factStr(c, "l1_unit"), ct)
+	}
+	if !listed {
+		note += fmt.Sprintf("; contract type %q is not listed, default eligibility applied", ct)
+	}
+	facts["kit_note"] = note
+	return facts, note
+}
+
+// ConfirmKit is HR Ops confirming the kit: the proposal when kitID is
+// empty, otherwise the kit named (a rule kit, or "none").
+func (a *App) ConfirmKit(taskID, userID, kitID string) error {
+	t, ok := a.taskByID(taskID)
+	if !ok || !t.Open {
+		return fmt.Errorf("no open task %s", taskID)
+	}
+	if def, _ := a.stepDef(t.CaseID, t.StepID); def.Impl != "kit_confirm" {
+		return fmt.Errorf("task %s is not a kit confirmation", taskID)
+	}
+	if err := a.mayActOnTask(*t, userID); err != nil {
+		return err
+	}
+	c, _ := a.Case(t.CaseID)
+	if kitID == "" {
+		kitID = factStr(c, "kit_proposal")
+	}
+	if kitID == "" {
+		return fmt.Errorf("no kit rule matched this joiner: choose a kit from the rules")
+	}
+	k, ok := a.joiners.Kit(kitID)
+	if !ok {
+		return fmt.Errorf("unknown kit %q (rules/joiners.json)", kitID)
+	}
+	if k.ID != "none" && c.Facts["eligible_kit"] == false {
+		return fmt.Errorf("contract type %q is not eligible for a kit (rules/joiners.json)", factStr(c, "contract_type"))
+	}
+	if err := a.emit(core.Receipt{
+		CaseID: t.CaseID, StepID: t.StepID, Action: "case.updated", ActorType: "human", ActorID: userID,
+		Data: map[string]any{"facts": map[string]any{"kit": k.ID, "kit_title": k.Title, "kit_confirmed_by": userID}},
+	}); err != nil {
+		return err
+	}
+	return a.completeTask(taskID, userID, "kit "+k.ID)
+}
+
+// eligible reports whether a step's requirement holds for the case.
+func (a *App) eligible(c *core.Case, req string) (bool, string) {
+	switch req {
+	case "kit":
+		if c.Facts["eligible_kit"] != true {
+			return false, fmt.Sprintf("not eligible for a kit (contract type %q)", factStr(c, "contract_type"))
+		}
+		if factStr(c, "kit") == "none" {
+			return false, "HR Ops chose no kit"
+		}
+	case "account":
+		if c.Facts["eligible_account"] != true {
+			return false, fmt.Sprintf("not eligible for an account (contract type %q)", factStr(c, "contract_type"))
+		}
+	}
+	return true, ""
 }
 
 // onboardingRecordsCheck is the pre-hire duplicate guard: a joiner must
@@ -129,15 +296,19 @@ func (a *App) onboardingRecordsCheck(emp core.Employee) (ok bool, summary string
 	}
 }
 
-// day1Check re-checks day-one readiness against what each step actually
-// proved: the provisioning effects must stand at their declared
-// evidence. It reads the case's own step evidence — which was itself set
-// by read-back against the targets.
+// day1Check re-checks readiness against what each step actually proved:
+// every provisioning effect the joiner is eligible for must stand at
+// attributed evidence. It reads the case's own step evidence, which was
+// itself set by read-back against the targets.
 func (a *App) day1Check(c *core.Case) (ok bool, summary string) {
-	need := []string{"it_ticket", "card_issue", "payroll_setup"}
-	var bad []string
+	need := []string{"it_ticket", "account", "welcome_mail"}
+	var bad, skipped []string
 	for _, id := range need {
 		st := c.Steps[id]
+		if st != nil && st.Status == core.StepSkipped {
+			skipped = append(skipped, id)
+			continue
+		}
 		if st == nil || st.Status != core.StepDone || st.Evidence != core.EvAttributed {
 			ev := "missing"
 			if st != nil {
@@ -147,9 +318,13 @@ func (a *App) day1Check(c *core.Case) (ok bool, summary string) {
 		}
 	}
 	if len(bad) > 0 {
-		return false, "not day-one ready: " + strings.Join(bad, ", ")
+		return false, "not ready: " + strings.Join(bad, ", ")
 	}
-	return true, "laptop and card tickets confirmed in IT's own records; payroll setup staged — all attributed"
+	sum := "ticket, account and joining mail confirmed in each system's own records (attributed)"
+	if len(skipped) > 0 {
+		sum += "; not applicable: " + strings.Join(skipped, ", ")
+	}
+	return true, sum
 }
 
 // SurveyRecord is one submission in the survey side store. Like chat,

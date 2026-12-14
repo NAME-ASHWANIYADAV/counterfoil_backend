@@ -22,10 +22,11 @@ Darwinbox stays the system of record. We never reverse-engineer it or any other 
 | D-3 | M365 access for the build: a **free Entra ID tenant**, plus **one Microsoft 365 Business Basic seat** for a service user. The seat gives a sender mailbox and Teams posting. | Team choice, 14 Dec. The free E5 developer sandbox needs a Visual Studio Pro/Enterprise subscription, and Graph `sendMail` needs an Exchange Online mailbox. |
 | D-4 | E-signature uses a **DocuSign developer account** (demo environment, free). DocuSign is used at TBO but is not integrated with Darwinbox because that integration is chargeable. | Afsar, 14 Dec. |
 | D-5 | **Darwinbox is a stand-in**, seeded from `TBO_Master_HR_Dummy_Data.xlsx`. It behaves the way Darwinbox's *public* documentation describes. | Team choice, 14 Dec. Sid: "use any field the way you want". |
-| D-6 | The seat and access-card channel and the payroll vendor are **TBD**. Both are stand-ins with contracts, and real details become a binding change. | Afsar, 14 Dec: "No seat access allotted through Zoho". The payroll vendor is pending from Afsar. |
+| D-6 | **Seats and access cards stay in the Admin team's Excel sheet.** Admin allots them by hand and keeps the sheet; Counterfoil adds each request as a row in that workbook (a named Excel table on OneDrive/SharePoint, through Microsoft Graph) and reads back the seat and card number Admin fills in. Admin learns no new tool. If the sheet turns out to be a local file, the fallback is a mail/Teams task with one-click acknowledgement. | Afsar, 14 Dec: "No seat access allotted through Zoho", then (7:02 pm) "It's manual process from now, they maintain excel sheet". Where the sheet lives is still open (default in §8). |
 | D-7 | Adapter approach **A**: one Go adapter per system plus a JSON contract. New workflows are data only. | Team choice, 14 Dec. **Pending the mentors' reply** (asked on the group, 14 Dec). If they prefer B or C, only §4 changes. |
 | D-8 | Claude builds phase by phase; the team owns the accounts, the demo, the deck and reviews. | Team choice, 14 Dec. |
 | D-9 | Periodic post-exit re-checks (+7 and +30 days) are **dropped**. Exit keeps one read-back at LWD+1. | TBO, 10 Dec: reconciliation was "an additional operational requirement". The draw.io diagram (page 2) is corrected to match. |
+| D-10 | The payroll vendor is **TBD**. Payroll stays a stand-in with a contract, and real details become a binding change. | Pending from Afsar. |
 
 **Not in scope:** recruitment-funnel report, PF/compliance forms, sentiment, LinkedIn/Naukri intake, insurance, multi-entity, and "Sign in with Microsoft" (stretch only).
 
@@ -42,7 +43,7 @@ Darwinbox stays the system of record. We never reverse-engineer it or any other 
                                                          ▼
                                     Adapter (Go) + contract (JSON) + fault injector
                                                          ▼
-                          Zoho Desk · Entra/Graph · Outlook · Teams · DocuSign · stand-ins
+             Zoho Desk · Entra/Graph · Outlook · Teams · DocuSign · Admin Excel sheet · stand-ins
 ```
 
 ### 3.1 Units and their boundaries
@@ -55,7 +56,7 @@ Darwinbox stays the system of record. We never reverse-engineer it or any other 
 | Adapter registry | `internal/adapters/registry.go` | Loads bindings and contracts, resolves action → adapter, enforces field policy | Contracts |
 | Adapters | `internal/adapters/<system>/` | Auth, Find, Send, ReadBack and Health for one system | That system only |
 | Fault injector | `internal/adapters/fault/` | Wraps any adapter to drop replies, delay, fake success or duplicate webhooks | Adapter interface |
-| Stand-ins | `internal/mocksrv/` (existing) and `internal/standins/` | Darwinbox, Admin and Payroll stand-ins, plus offline twins of the real systems | — |
+| Stand-ins | `internal/mocksrv/` (existing) and `internal/standins/` | Darwinbox and Payroll stand-ins, plus offline twins of the real systems (the Admin sheet included) | — |
 | Field policy | `policy/fields.json` | One allowlist mechanism for people (roles) and systems (contracts) | — |
 
 ### 3.2 Packages stay vendor-neutral
@@ -71,14 +72,14 @@ Packages name actions only, for example `itsm.ticket.create`, `directory.account
     "mail": "outlook",
     "chat": "teams",
     "esign": "docusign",
-    "cards": "admin_standin",
+    "cards": "admin_excel",
     "payroll": "payroll_standin",
     "canary": "standin"
   }
 }
 ```
 
-The `cards` family is the Admin (facilities) stand-in. Existing action names (`directory.disable`, `cards.revoke`, `payroll.stage`, `payroll.release`) keep their meaning, so the exit package works unchanged. In Phase 1 every family is bound to `standin`, so behaviour stays exactly as it is today.
+The `cards` family is the Admin team's Excel sheet (`admin_excel`, §3.5). Existing action names (`directory.disable`, `cards.revoke`, `payroll.stage`, `payroll.release`) keep their meaning, so the exit package works unchanged. In Phase 1 every family is bound to `standin`, so behaviour stays exactly as it is today.
 
 ### 3.3 Adapter interface
 
@@ -153,7 +154,17 @@ Fields follow three rules:
 | Outlook (Graph) | Our ref in a custom message property | Sent Items, matched by that property | Filtering Sent Items by an extended property |
 | Teams | One digest per day, keyed by date | `GET` the channel message by id | Channel posting needs a *delegated* token (the seat's service user). Application permissions cannot send normal channel messages. |
 | DocuSign | Our ref in an envelope text custom field; search by that field before any resend | Envelope status, plus a hash of the combined signed PDF | JWT grant and consent; filtering status changes by custom field; Connect HMAC |
+| Admin sheet (Excel via Graph) | Our ref in the `Ref` column; read the table and match the ref before adding a row | The row with our ref: `Status = Done` with a seat and card number → `observed` (the card itself cannot be seen) | The Excel workbook APIs accept only *delegated* permission (`Files.ReadWrite`), so the service user's device-code login (shared with Teams) is reused; writing while someone has the file open in Excel; reading a sorted or filtered table |
 | Darwinbox stand-in | Delta cursor plus event key | Record by Associate ID | — (ours) |
+
+**Admin sheet layout.** One workbook with a named table `Requests`. The columns are split by owner, and **Counterfoil never writes Admin's columns.**
+
+| Owner | Columns |
+|---|---|
+| Counterfoil | `Ref`, `Type` (Issue or Revoke), `Associate ID`, `Name`, `Date` (DOJ or LWD), `Location`, `Unit`, `Requested On`, `Request` (Open, Changed or Cancelled), `Request Note` |
+| Admin team | `Status` (Done or Cannot do), `Seat No`, `Card No`, `Done By`, `Done On`, `Admin Note` |
+
+Rows are matched by `Ref`, never by position, so Admin can sort, filter and add their own rows freely. A DOJ change updates `Date` and sets `Request = Changed` on the same row. A withdrawal sets `Request = Cancelled`; Counterfoil never deletes a row. The contract's `write_fields` lists only Counterfoil's columns, so the field allowlist enforces the split.
 
 ### 3.6 Modes, the fault injector and secrets
 
@@ -221,14 +232,14 @@ A row that fails to parse goes to a **data-quality report**. Nothing is guessed.
 | 2 | HR Ops confirms the kit | Counterfoil | Named person's receipt |
 | 3 | Laptop and accessories ticket (T−10 working days, or at once if closer) | Zoho Desk | Ticket carries our ref (attributed) |
 | 4 | Account created **disabled** at T−3 working days | Entra | GET shows `employeeId` and `accountEnabled=false` |
-| 5 | Seat and access-card task to Admin, with one-click acknowledgement | Outlook/Teams to Admin stand-in | Named acknowledgement |
+| 5 | Seat and access-card request added as an `Issue` row in the Admin sheet, with a Teams/mail note to Admin | Admin Excel sheet | The row shows `Status = Done` with a seat and card number (observed) |
 | 6 | Joining-formalities mail to the personal email | Outlook | Sent Items holds our ref |
 | 7 | DOJ−1 readiness check across all three systems | Read-backs | Readiness board |
 | 8 | Account **enabled** on the morning of the DOJ | Entra | `accountEnabled=true` |
 
 **Changes.**
-- **DOJ change:** update intents (ticket due date, timers). There is no second ticket.
-- **Withdrawal:** close the ticket with a note, delete the account, cancel the Admin task. Each step leaves a receipt.
+- **DOJ change:** update intents (ticket due date, the Admin row's `Date`, timers). There is no second ticket and no second row.
+- **Withdrawal:** close the ticket with a note, delete the account, set the Admin row to `Request = Cancelled`. Each step leaves a receipt.
 
 ### B · E-signature (DocuSign)
 **Trigger:** HR starts an offer for a joiner.
@@ -267,7 +278,7 @@ The 19 existing steps stay. The upgrades:
 **Laptop return.** A Zoho ticket with two events (the employee declares, IT acknowledges) and its own clock. **F&F never waits on it.**
 
 **Other effects.**
-- Access card: Admin stand-in.
+- Access card: a `Revoke` row in the Admin sheet; done when Admin marks it `Done` (observed).
 - F&F: Payroll stand-in, due within 2 working days of the LWD.
 
 **Clearance board.** The F&F owner sees who has cleared, who has not, and since when.
@@ -298,7 +309,7 @@ Templates receive already-filtered data.
 | HR Ops | All | All, including personal email | Kit confirm, offer maker, resolve in-doubt |
 | HR Admin | All | All | Checker (RSV-2), second activator |
 | IT (new) | IT tasks | Name, ID, DOJ/LWD, unit, location, kit, manager | Acknowledge ticket or asset |
-| Admin (new) | Seat and card tasks | Name, DOJ/LWD, unit, location | Acknowledge seat or card |
+| Admin (new) | Seat and card requests | Name, DOJ/LWD, unit, location | Works in their own sheet; in Counterfoil, sees their open rows and overdue items |
 | Payroll | F&F cases | F&F lines | RSV-6 release |
 | Auditor | All, read-only | Receipts, hashes, export | None |
 
@@ -341,7 +352,7 @@ fields within the bound contract; template renders on sample rows)
 
 ## 8. Edge-case register
 
-The register has 84 cases. "TBO data" marks a case that occurs in TBO's own dummy file, and "Built" marks one the repository already handles.
+The register has 95 cases. "TBO data" marks a case that occurs in TBO's own dummy file, and "Built" marks one the repository already handles.
 
 ### S · Darwinbox intake
 | ID | Scenario | Handling |
@@ -381,7 +392,7 @@ The register has 84 cases. "TBO data" marks a case that occurs in TBO's own dumm
 | ID | Scenario | Handling |
 |---|---|---|
 | A1 | DOJ changes | Update intents on the same ticket; timers re-planned; if the new DOJ is within 3 days, act at once and flag as urgent |
-| A2 | Candidate withdraws | Close ticket, delete account, cancel Admin task; one receipt each |
+| A2 | Candidate withdraws | Close ticket, delete account, set the Admin row to `Request = Cancelled`; one receipt each |
 | A3 | Imported twice | Dedupe by Associate ID |
 | A4 | IT says done, no record | In doubt |
 | A5 | Owner never acknowledges | Escalation ladder |
@@ -441,6 +452,21 @@ The register has 84 cases. "TBO data" marks a case that occurs in TBO's own dumm
 | D11 | Leaver owns or approves other cases | Tasks reassigned to their manager, with receipts |
 | D12 | Laptop never returned | OPEN. Default: a separate obligation; F&F not held |
 
+### F · Admin sheet (seats and access cards)
+| ID | Scenario | Handling |
+|---|---|---|
+| F1 | A person deletes our row | Read-back finds no row → `unknown` → in-doubt item for the Admin owner. Counterfoil never re-adds it silently; a person decides |
+| F2 | Admin sorts, filters or inserts rows | No effect; rows are matched by `Ref`, never by position |
+| F3 | Someone edits the `Ref` cell | Same as F1 for our row. A row carrying a ref we never issued is ignored and listed in the sheet report |
+| F4 | Table renamed, file moved or deleted | Adapter health turns red; requests wait as PENDING; banner on the readiness board |
+| F5 | A write fails while the file is open or busy | Retry with backoff; then in doubt. Find-before-send stops a retry from adding a second row |
+| F6 | Two rows carry the same `Ref` (copy-paste) | `unknown` → in-doubt item; Counterfoil never picks one |
+| F7 | The same card number on two active people | Flagged on the readiness and clearance boards; never fixed automatically |
+| F8 | `Status` holds free text (for example "ho gaya") | Only `Done` and `Cannot do` count; anything else is not done, with a note to Admin |
+| F9 | Admin marks `Cannot do` (for example, no seat free) | Goes to HR Ops with Admin's note; the joiner shows red on the readiness board |
+| F10 | Admin overwrites one of Counterfoil's columns | The next read-back reports the mismatch. Counterfoil does not silently rewrite it; it flags the row |
+| F11 | The delegated login (shared with Teams) expires | Health red and an alert; requests wait as PENDING; nothing is lost |
+
 ### G · Governance
 | ID | Scenario | Handling |
 |---|---|---|
@@ -465,8 +491,8 @@ The register has 84 cases. "TBO data" marks a case that occurs in TBO's own dumm
 | Rehire service years: Date Of Joining or TBO Group DOJ? (S7, C5) | Date Of Joining |
 | Is an unreturned laptop recovered from F&F? (D12) | No; separate obligation |
 | Rehire with an old account: re-enable or new? (A11) | HR decides case by case |
-| Seat and card channel (D-6) | Mail/Teams task to Admin |
-| Payroll vendor (D-6) | Stand-in |
+| Where does the Admin sheet live: SharePoint/OneDrive, or a file passed around? (D-6) | A workbook in our M365 tenant's OneDrive. A local file switches `cards` to the mail/Teams acknowledgement fallback |
+| Payroll vendor (D-10) | Stand-in |
 | Connector approach (D-7) | A |
 
 ## 9. Phases and gates
@@ -475,13 +501,13 @@ Every phase ends with tests green, that phase's drills passing, a deploy to Rend
 
 | Phase | Dates | Scope | Gate |
 |---|---|---|---|
-| 0 · Accounts (team) | 14–15 Dec | DocuSign developer account + integration key + RSA key + consent; Zoho Desk free (India) + self client + refresh token + org ID; Azure free → Entra tenant + app registration + admin consent; one Business Basic seat on a service user + a Teams team and channel; test-mailbox allowlist; Render environment variables | A "hello" call succeeds on every system |
+| 0 · Accounts (team) | 14–15 Dec | DocuSign developer account + integration key + RSA key + consent; Zoho Desk free (India) + self client + refresh token + org ID; Azure free → Entra tenant + app registration + admin consent; one Business Basic seat on a service user + a Teams team and channel; the Admin workbook with its `Requests` table; test-mailbox allowlist; Render environment variables | A "hello" call succeeds on every system |
 | 1 · Foundation | 15–16 Dec | Adapter interface, registry, bindings, contracts, field policy; `dispatch.go` refactor (mocksrv becomes the stand-in adapter); identity fields in the intent key; deterministic case IDs; Find-before-send; fault injector; Darwinbox stand-in + xlsx loader + data-quality report + demo clock; intake poller + circuit breaker | **All existing tests, drills and the 10-check offline audit pass unchanged** |
-| 2 · Real adapters | 16–17 Dec | Real-API spikes first (they need the Phase 0 accounts); then Zoho Desk, Entra, Outlook, Teams, DocuSign; token managers; adapter health page; recipient redirect; the investigation tool reads through adapters | Spike results written down; I-drills pass against the sandboxes |
-| 3 · Joiner readiness | 17–18 Dec | Vendor-neutral package; scheduler; working-day calendar; escalation ladder; readiness board; reschedule and withdraw; Admin acknowledgement | A1–A11 |
+| 2 · Real adapters | 16–17 Dec | Real-API spikes first (they need the Phase 0 accounts); then Zoho Desk, Entra, Outlook, Teams, DocuSign, the Admin sheet; token managers; adapter health page; recipient redirect; the investigation tool reads through adapters | Spike results written down; I-drills pass against the sandboxes |
+| 3 · Joiner readiness | 17–18 Dec | Vendor-neutral package; scheduler; working-day calendar; escalation ladder; readiness board; reschedule and withdraw; seat and card rows in the Admin sheet | A1–A11, F1–F11 |
 | 4 · E-signature | 18–19 Dec | Offer template; maker and checker; envelope; Connect webhook; sweep; signed PDF store; Darwinbox write-back → Journey A | B1–B11 |
 | 5 · Milestones | 19–20 Dec | Month-day index; eligibility; templates; mail + Teams digest; preferences; catch-up | C1–C14 |
-| 6 · Exit, access, change control | 20–21 Dec | Entra disable + revoke; laptop obligation; clearance board; LWD changes and termination; IT and Admin roles; people field policy; personas; HR rule editor + dry-run | D1–D12, G1–G6, the field-leak test. **Feature freeze** |
+| 6 · Exit, access, change control | 20–21 Dec | Entra disable + revoke; card `Revoke` row in the Admin sheet; laptop obligation; clearance board; LWD changes and termination; IT and Admin roles; people field policy; personas; HR rule editor + dry-run | D1–D12, G1–G6, the field-leak test. **Feature freeze** |
 | 7 · Proof | 22–23 Dec | One-command drill runner; fault-injection counts; consistency test; metrics (automation depth, ₹ per completed workflow, human touches, time to ready); developer guide; README; diagram fix; deck numbers | Every number states its method; submit by 12:00 on 24 Dec |
 
 **Cut order if time runs short:**
@@ -498,7 +524,7 @@ Journeys A and B are never cut; they are TBO's top asks.
 2. **Contract parity:** the same scenario on the real-shape fake and on the stand-in must give the same verdict.
 3. **Integration** (`-tags integration`): against the real sandboxes with environment credentials, run by hand. The repository holds no secret.
 4. **Regression after every phase:** `go test ./...` and `verify-audit` (10 checks).
-5. **Drills:** `cfoil drills` runs every A, B, C, D and I drill and prints the table used on the metrics slide.
+5. **Drills:** `cfoil drills` runs every A, B, C, D, F and I drill and prints the table used on the metrics slide.
 
 ## 11. Risks
 
@@ -509,6 +535,7 @@ Journeys A and B are never cut; they are TBO's top asks.
 | Zoho free-edition limits (custom fields, credits) | Subject-tag fallback for the ref; credits meter |
 | Graph read-back for sent mail is harder than expected | Spike on day 1. Fallback: `reply_only` evidence for mail, labelled honestly (milestone mail is not a money clock) |
 | Teams delegated token expiry | Health check plus alert; mail still carries the wishes |
+| The Admin sheet needs the same delegated login, and people edit it freely | One service-user login for Teams and Excel, with a health check; rows matched by `Ref`; Admin's columns are never written; F1–F11 drilled |
 | Mentors prefer B or C for adapters | Only §3.3–3.4 change; journeys, edge cases and access stay |
 
 **Claims.** We never claim "exactly once", "guaranteed", "tamper-proof", "first" or "only". Spike numbers stay labelled as spikes, and every published figure states its setup, sample size and date.

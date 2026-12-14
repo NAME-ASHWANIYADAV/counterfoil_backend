@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Turn the design spec into working software, phase by phase. That means a modular adapter layer, a Darwinbox stand-in seeded from TBO's dummy data, and four journeys on real developer sandboxes (Zoho Desk, Entra/Outlook/Teams, DocuSign), with role-based access and HR-editable rules.
+**Goal:** Turn the design spec into working software, phase by phase. That means a modular adapter layer, a Darwinbox stand-in seeded from TBO's dummy data, and four journeys on real developer sandboxes (Zoho Desk, Entra/Outlook/Teams, DocuSign) and the Admin team's Excel sheet, with role-based access and HR-editable rules.
 
 **Architecture:** Packages name vendor-neutral actions, and `integrations/bindings.json` routes each action family to an adapter. Each adapter (Go) has a JSON contract that declares its fields, its idempotency method and its read-back. The engine, intent ledger and receipts keep working as they do today. Find-before-send and deterministic case IDs keep restarts from creating duplicates.
 
@@ -78,17 +78,22 @@ Each owner records the values listed below in the password manager under the env
 - [ ] Register an app named **Counterfoil** at entra.microsoft.com → App registrations, single tenant.
   - Note the tenant ID and client ID (`CFOIL_GRAPH_TENANT_ID`, `CFOIL_GRAPH_CLIENT_ID`).
   - Create a client secret (`CFOIL_GRAPH_CLIENT_SECRET`).
-  - Under Authentication, set "Allow public client flows" to **Yes**. Teams uses a device-code login.
+  - Under Authentication, set "Allow public client flows" to **Yes**. Teams and the Admin sheet share one device-code login as the service user, because Graph accepts only delegated permission for both.
 - [ ] API permissions → Microsoft Graph:
 
   | Type | Permissions |
   |---|---|
   | Application | `User.ReadWrite.All`, `User.RevokeSessions.All`, `Mail.Send`, `Mail.Read` |
-  | Delegated | `ChannelMessage.Send`, `offline_access`, `User.Read` |
+  | Delegated | `ChannelMessage.Send`, `Files.ReadWrite`, `offline_access`, `User.Read` |
 
   Then **Grant admin consent**.
 - [ ] Recommended: limit the app's mail access to the service mailbox only (Exchange "RBAC for Applications").
 - [ ] In Teams, create the team **TBO People Updates** with a channel **Milestones**, and add the service user. Use "Get link to channel" to note the team ID and channel ID (`CFOIL_TEAMS_TEAM_ID`, `CFOIL_TEAMS_CHANNEL_ID`).
+- [ ] **Admin sheet.** Signed in as the service user, open OneDrive and create the folder `Counterfoil` with the workbook `Admin Allocations.xlsx`.
+  - In it, make one Excel **table** (Insert → Table) named `Requests`.
+  - Its column headers, in this order: `Ref`, `Type`, `Associate ID`, `Name`, `Date`, `Location`, `Unit`, `Requested On`, `Request`, `Request Note`, `Status`, `Seat No`, `Card No`, `Done By`, `Done On`, `Admin Note`.
+  - Share it for editing with the team member who plays Admin in the demo ("specific people").
+  - `CFOIL_ADMIN_SHEET_PATH` is `/Counterfoil/Admin Allocations.xlsx`, and `CFOIL_ADMIN_SHEET_TABLE` is `Requests`.
 - [ ] List the team-controlled test addresses that may receive mail (`CFOIL_MAIL_ALLOWLIST`, comma-separated). Pick one as the redirect inbox (`CFOIL_MAIL_REDIRECT`).
 
 ### 0.4 Render
@@ -618,17 +623,23 @@ Each phase starts by writing its detailed plan with the writing-plans skill, usi
   | Graph users | Create, get, patch and delete a user; measure the replication lag |
   | Graph mail | `sendMail`, then find the message in Sent Items by an extended property |
   | Teams | Delegated post to a channel via device code |
+  | Admin sheet | With the same delegated login: add a row to `Requests`, find it again by `Ref` after Admin has sorted the table, and write while the file is open in Excel for the web |
   | DocuSign | JWT login; create an envelope with a custom field; list status changes by that field; verify the Connect HMAC |
 
 - **2.2 OAuth token manager** (`internal/adapters/oauth`): client credentials, refresh token and JWT bearer (RS256 with `crypto/rsa`). It caches tokens and refreshes once on a 401 (I1). `invalid_grant` turns the adapter's health red (I2).
 - **2.3 `zoho_desk` adapter** and contract: search-before-create, a subject-tag fallback, a credits meter (I3), and the lag declared in the contract (I6).
 - **2.4 `entra` adapter**: `directory.account.create/enable/disable/delete`, `directory.sessions.revoke`, and the `directory.disable` alias. Includes the UPN naming rule and the conflict rule (A8, S11).
 - **2.5 `outlook` adapter** (`mail.send`): ref in an extended property; recipient redirect and allowlist (O2).
-- **2.6 `teams` adapter** (`chat.post`) and the `cfoil auth teams` device-code command.
+- **2.6 `teams` adapter** (`chat.post`) and the `cfoil auth m365` device-code command. It signs in once as the service user, with the delegated scopes for Teams and the Admin sheet, and writes the refresh token only to the local `.env`; the team copies it to Render. It never prints or logs the token.
 - **2.7 `docusign` adapter**: `esign.envelope.create/void/correct`, status read-back, and a hash of the combined PDF.
-- **2.8 Adapter health page**, a mode banner, and `mode` on receipts (I13). The investigation tool and `router.go` read through adapters.
-- **2.9 `cfoil seed-entra`** creates accounts for the people on notice and a few active employees (O3).
-- **Gate:** the I1–I13 drills pass against the sandboxes, and the bindings switch `itsm` and `directory` to the real adapters.
+- **2.8 `admin_excel` adapter** and contract for the `cards` family: `cards.issue`, `cards.update`, `cards.cancel` and `cards.revoke`.
+  - Find by `Ref` before adding a row.
+  - `write_fields` lists only Counterfoil's columns (spec §3.5).
+  - Read-back takes `Status`, `Seat No` and `Card No` from Admin's columns. Evidence is `observed`.
+  - Never deletes a row.
+- **2.9 Adapter health page**, a mode banner, and `mode` on receipts (I13). The investigation tool and `router.go` read through adapters.
+- **2.10 `cfoil seed-entra`** creates accounts for the people on notice and a few active employees (O3).
+- **Gate:** the I1–I13 drills pass against the sandboxes, and the bindings switch `itsm`, `directory` and `cards` to the real adapters.
 
 ### Phase 3: joiner readiness (17–18 Dec)
 - 3.1 Working-day calendar (Gurugram holidays in config) and a scheduler whose timers are receipts, so they survive a restart.
@@ -637,9 +648,12 @@ Each phase starts by writing its detailed plan with the writing-plans skill, usi
 - 3.4 Intake event → `JOIN-<id>` case, with the late-joiner path (A7), tasks from T−10 (A10) and a holiday flag (A6).
 - 3.5 DOJ change → update intents (`itsm.ticket.update`) and re-planned timers (A1).
 - 3.6 Withdrawal → compensations, each with a receipt (A2). Rehire with an old account → in doubt (A11).
-- 3.7 Admin one-click acknowledgement over mail or Teams (D-6 default).
-- 3.8 Readiness board UI.
-- 3.9 Drills A1–A11.
+- 3.7 Seat and card request: an `Issue` row in the Admin sheet, plus a Teams/mail note to Admin.
+  - A DOJ change updates the row's `Date` (A1). A withdrawal sets `Request = Cancelled` (A2).
+  - The row's due date comes from config. Default: DOJ−2 working days. After that the escalation ladder runs.
+  - The fallback for a local file (D-6) is one-click acknowledgement over mail or Teams, behind the same `cards` binding.
+- 3.8 Readiness board UI, with Admin's open rows, `Cannot do` rows (F9) and card-number clashes (F7).
+- 3.9 Drills A1–A11 and F1–F11.
 
 ### Phase 4: e-signature (18–19 Dec)
 - 4.1 Versioned HTML offer template and rendering.
@@ -662,7 +676,7 @@ Each phase starts by writing its detailed plan with the writing-plans skill, usi
 - 5.7 Drills C1–C14.
 
 ### Phase 6: exit, access and change control (20–21 Dec, feature freeze)
-- 6.1 Exit effects bound to Entra and Zoho; access off at 18:00 on the LWD, or at once on termination (D9); revoke as its own step (D10); one read-back at LWD+1.
+- 6.1 Exit effects bound to Entra, Zoho and the Admin sheet; access off at 18:00 on the LWD, or at once on termination (D9); revoke as its own step (D10); a `Revoke` row for the access card; one read-back at LWD+1.
 - 6.2 Laptop return as a two-event obligation; F&F never waits for it (D2, D12).
 - 6.3 Clearance board.
 - 6.4 HRIS events for LWD change, revoke and termination → case updates (D7, D8). A leaver's tasks are reassigned (D11).
@@ -678,7 +692,7 @@ Each phase starts by writing its detailed plan with the writing-plans skill, usi
 - 7.3 Consistency test (10 inputs × 20 runs) and the resignation-intent precision/recall set.
 - 7.4 Metrics: automation depth per journey, ₹ per completed workflow, human touches, time to ready. Each figure states its method.
 - 7.5 `docs/DEVELOPER_GUIDE.md`: a new workflow (package) and a new system (adapter + contract + binding).
-- 7.6 README update; draw.io diagram update (drop the +7/+30 re-checks, show live statuses); deck numbers.
+- 7.6 README update; draw.io diagram update (drop the +7/+30 re-checks, show Admin's Excel sheet as a connected system, show live statuses); deck numbers.
 - 7.7 Sync the `counterfoil_frontend` mirror. Push and submit **with the team's approval**.
 
 ## Cut order (if time runs short)

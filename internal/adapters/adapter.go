@@ -5,6 +5,7 @@ package adapters
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"counterfoil/internal/core"
@@ -63,6 +64,12 @@ type Health struct {
 type Lister interface {
 	List(ctx context.Context, action, ref string) ([]Record, error)
 }
+
+// ErrConflict is wrapped by a Find that met a record for the same natural
+// key that is not ours (it does not carry our reference). The dispatcher
+// sends nothing and hands the step to a person, whatever the effect's
+// retry safety.
+var ErrConflict = errors.New("a record for this key exists and is not ours")
 
 // Documenter is an optional capability: download a record's document
 // (an e-signature envelope's combined signed PDF, for example).

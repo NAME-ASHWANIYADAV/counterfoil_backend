@@ -103,18 +103,24 @@ type OfferUpdate struct {
 
 // AcceptOffer records an accepted offer. A new candidate becomes a
 // Pending associate with the offer's date of joining (so the delta shows
-// a pending joiner); a Pending associate is updated; anyone else is
-// refused.
+// a pending joiner). An existing record is updated only when it already
+// carries the same offer reference; any other record (a different or no
+// offer reference) is refused, so an offer can never rebind someone
+// else's record.
 func (s *Store) AcceptOffer(u OfferUpdate) error {
 	s.mu.Lock()
 	_, exists := s.recs[u.ID]
 	if !exists {
-		s.recs[u.ID] = Associate{ID: u.ID, Status: "Pending", ContractType: "Employee", AddedDate: stamp(s.now()).Truncate(24 * time.Hour)}
+		s.recs[u.ID] = Associate{ID: u.ID, Status: "Pending", ContractType: "Employee", OfferRef: u.OfferRef,
+			AddedDate: stamp(s.now()).Truncate(24 * time.Hour)}
 	}
 	s.mu.Unlock()
 	return s.mutate(u.ID, func(a *Associate) error {
 		if a.Status != "Pending" {
 			return fmt.Errorf("hris: %s is %s, not a candidate: an offer cannot be written onto the record", u.ID, a.Status)
+		}
+		if a.OfferRef != u.OfferRef {
+			return fmt.Errorf("hris: %s already has a record that does not carry offer %s: refused", u.ID, u.OfferRef)
 		}
 		a.Name, a.DOJ, a.Location, a.L1ManagerID = u.Name, u.DOJ, u.Location, u.ManagerID
 		if u.PersonalEmail != "" {

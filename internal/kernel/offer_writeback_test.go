@@ -92,3 +92,26 @@ func TestOfferWriteBackFoundBeforeSend(t *testing.T) {
 		t.Fatal("finding wrote to the HRIS")
 	}
 }
+
+// A record for the associate that does not carry this offer's reference
+// is someone else's (or a workbook row): the write-back fails closed, in
+// doubt to HR Ops, and the record is not touched.
+func TestOfferWriteBackRefusesForeignRecord(t *testing.T) {
+	store := hris.NewStore(map[string]hris.Associate{
+		offerDraft().AssociateID: {ID: offerDraft().AssociateID, Name: "Existing Person", Status: "Pending"},
+	}, nil)
+	srv := httptest.NewServer(hris.NewServer(store, testHRISKey, nil))
+	t.Cleanup(srv.Close)
+	e := newHookEnvWith(t, func(c *Config) { c.HRISURL = srv.URL + "/darwinbox"; c.HRISKey = testHRISKey })
+	id, _ := e.completed(t)
+	waitFor(t, "the write-back in doubt", func() bool { return stepStatus(e.a, id, "hris_update") == core.StepInDoubt })
+	if rec, _ := store.Get(offerDraft().AssociateID); rec.Name != "Existing Person" || rec.OfferRef != "" {
+		t.Fatalf("the foreign record was changed: %+v", rec)
+	}
+	if n := countReceipts(e.a, id, "effect.dispatched"); n != 1 {
+		t.Fatalf("dispatched = %d, want 1 (the envelope only; nothing sent to the HRIS)", n)
+	}
+	if it := itemFor(e.a, id, "hris_update"); it == nil || it.OwnerRole != "hrops" {
+		t.Fatalf("item %+v, want HR Ops", it)
+	}
+}

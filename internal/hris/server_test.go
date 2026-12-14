@@ -202,3 +202,32 @@ func TestServerOfferUpdateCreatesPendingJoiner(t *testing.T) {
 		t.Fatalf("an incomplete write-back was accepted: %v", out)
 	}
 }
+
+// The write-back never rebinds someone else's record: an existing record
+// is updated only when it already carries the same offer reference.
+func TestStoreAcceptOfferNeverRebinds(t *testing.T) {
+	s := NewStore(seed(), fakeClock(day(2026, 12, 4)))
+	u := OfferUpdate{ID: "90002", OfferRef: "OFFER-90002-1", OfferStatus: "accepted", Name: "Someone Else",
+		DOJ: day(2027, 1, 11), DocumentSHA256: strings.Repeat("cd", 32)}
+	if err := s.AcceptOffer(u); err == nil {
+		t.Fatal("an offer was written onto a pending record that carries no offer reference")
+	}
+	if a, _ := s.Get("90002"); a.Name != "Ravi Sample" || a.OfferRef != "" {
+		t.Fatalf("the refused write changed the record: %+v", a)
+	}
+	u.ID, u.OfferRef = "77005", "OFFER-77005-1"
+	if err := s.AcceptOffer(u); err != nil {
+		t.Fatal(err)
+	}
+	u.Location = "Pune"
+	if err := s.AcceptOffer(u); err != nil {
+		t.Fatalf("the same offer written again: %v", err)
+	}
+	u.OfferRef = "OFFER-77005-9"
+	if err := s.AcceptOffer(u); err == nil {
+		t.Fatal("a different offer rebound the record")
+	}
+	if a, _ := s.Get("77005"); a.OfferRef != "OFFER-77005-1" || a.Location != "Pune" {
+		t.Fatalf("record %+v", a)
+	}
+}

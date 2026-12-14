@@ -114,14 +114,20 @@ func (a *Adapter) get(ctx context.Context, id string) (map[string]any, bool, err
 	return rec, true, nil
 }
 
-// Find reports a record already carrying our offer reference.
+// Find reports a record already carrying our offer reference. A record
+// for the associate without it (another offer's, or a workbook row) is a
+// conflict: nothing is sent and a person looks.
 func (a *Adapter) Find(ctx context.Context, in core.Intent) (adapters.Record, bool, error) {
 	if in.Action != ActOfferUpdate {
 		return nil, false, nil
 	}
 	rec, found, err := a.get(ctx, arg(in, "employee_id"))
-	if err != nil || !found || str(rec, "offer_ref") != arg(in, "offer_ref") {
+	if err != nil || !found {
 		return nil, false, err
+	}
+	if str(rec, "offer_ref") != arg(in, "offer_ref") {
+		return nil, false, fmt.Errorf("darwinbox: associate %s already has a record that does not carry offer %s: %w",
+			arg(in, "employee_id"), arg(in, "offer_ref"), adapters.ErrConflict)
 	}
 	rec["id"] = str(rec, "associate_id")
 	return adapters.Record(rec), true, nil
@@ -137,6 +143,11 @@ func (a *Adapter) Send(ctx context.Context, in core.Intent) (adapters.Reply, err
 		body[k] = arg(in, k)
 	}
 	body["document_sha256"] = arg(in, "document_sha256")
+	// Fail closed on a record that is not ours, even if Send is reached
+	// without a Find (the stand-in refuses it too).
+	if rec, found, err := a.get(ctx, arg(in, "employee_id")); err == nil && found && str(rec, "offer_ref") != arg(in, "offer_ref") {
+		return adapters.Reply{}, fmt.Errorf("darwinbox: nothing sent: associate %s has a record that is not ours: %w", arg(in, "employee_id"), adapters.ErrConflict)
+	}
 	rec, err := a.call(ctx, "/api/offers/update", body)
 	if err != nil {
 		return adapters.Reply{}, err

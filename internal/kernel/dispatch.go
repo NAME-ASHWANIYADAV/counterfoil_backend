@@ -143,6 +143,13 @@ func (a *App) runEffectUnder(c *core.Case, def StepDef, mandateID string) {
 	rec, found, findErr := ad.Find(fctx, in)
 	fcancel()
 	switch {
+	case findErr != nil && errors.Is(findErr, adapters.ErrConflict):
+		st, _ := a.ledger.Transition(key, func(x *core.Intent) {
+			x.State = core.IntentInDoubt
+			x.Note = "nothing was sent: " + findErr.Error()
+		})
+		a.settleOutcome(c.ID, def, dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note})
+		return
 	case findErr != nil && !e.RetrySafe:
 		st, _ := a.ledger.Transition(key, func(x *core.Intent) {
 			x.State = core.IntentInDoubt

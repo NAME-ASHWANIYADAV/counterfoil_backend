@@ -761,21 +761,28 @@ func (a *App) ResolveInDoubt(itemID, userID, resolution, note string) error {
 		_ = a.emit(core.Receipt{CaseID: item.CaseID, StepID: item.StepID, Action: "effect.retried",
 			ActorType: "human", ActorID: userID,
 			Data: map[string]any{"intent_key": item.IntentKey, "note": "manual retry ordered from the in-doubt queue"}})
-		a.setStep(item.CaseID, item.StepID, core.StepRunning, "agent:dispatcher", true, "", "retry ordered by "+userID)
+		// A retry is a dispatch like any other: the same intent (so the same
+		// reference), find-before-send, and, on a reserved step, a fresh
+		// mandate; the spent one never releases a second send.
+		cc, _ := a.Case(item.CaseID)
 		if item.IntentKey != "" {
-			st, _ := a.ledger.Transition(item.IntentKey, func(x *core.Intent) {
-				x.State = core.IntentPending
-				x.Attempts++
-				x.Note = "manual retry by " + userID
+			in, err := a.ledger.Transition(item.IntentKey, func(x *core.Intent) {
+				x.State = core.IntentRetry
+				x.Note = "manual retry ordered by " + userID
 			})
-			go func() {
-				out := a.sendAndReadBack(st, def, true)
-				a.settleOutcome(item.CaseID, def, out)
-			}()
-		} else {
-			cc, _ := a.Case(item.CaseID)
-			go a.runEffect(cc, def)
+			if err != nil {
+				return err
+			}
+			if reserved && a.foundStanding(cc, def, in) {
+				return nil
+			}
 		}
+		if reserved {
+			a.createApproval(cc, def)
+			return nil
+		}
+		a.setStep(item.CaseID, item.StepID, core.StepRunning, "agent:dispatcher", true, "", "retry ordered by "+userID)
+		go a.runEffect(cc, def)
 	case "cancelled":
 		a.setStep(item.CaseID, item.StepID, core.StepSkipped, userID, true, "", "cancelled: "+note)
 		a.Evaluate(item.CaseID)

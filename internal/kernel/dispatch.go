@@ -125,20 +125,41 @@ func (a *App) runEffectUnder(c *core.Case, def StepDef, mandateID string) {
 	if !began {
 		// The intent already exists: never send again blindly.
 		switch in.State {
-		case core.IntentCommitted:
-			return
 		case core.IntentPending:
 			a.reconcileIntent(in, def)
-			return
-		default:
-			return
+		case core.IntentRetry:
+			// A person ordered a retry: the same intent, under the mandate
+			// this dispatch was gated with, through find-before-send.
+			in, err = a.ledger.Transition(key, func(x *core.Intent) {
+				x.State = core.IntentPending
+				x.Attempts++
+				x.Args = args
+				x.MandateID = mandateID
+				x.Note = "retry ordered from the in-doubt queue"
+			})
+			if err != nil {
+				a.openInDoubt(c.ID, def.ID, key, "hrops", "ledger write failed: "+err.Error(), nil)
+				return
+			}
+			a.findThenSend(c, def, in, ad, spec, req)
 		}
+		return
 	}
+	a.findThenSend(c, def, in, ad, spec, req)
+}
+
+// findThenSend is the send half of the dispatch path for an intent this
+// dispatch holds as PENDING: find before send, then one send and its
+// read-back.
+func (a *App) findThenSend(c *core.Case, def StepDef, in core.Intent, ad adapters.Adapter, spec adapters.ActionSpec, req map[string]any) {
+	e := def.Effect
+	key, mandateID := in.Key, in.MandateID
 	// Find before send: a record already carrying our reference means an
 	// earlier send landed (for example before the data disk was lost), so
-	// nothing is sent again. This runs only when Begin created the intent;
-	// an intent this ledger already holds goes to reconcileIntent, which
-	// waits out the declared lag before concluding nothing stands.
+	// nothing is sent again. This runs when Begin created the intent, or
+	// on a retry a person ordered; any other intent this ledger already
+	// holds goes to reconcileIntent, which waits out the declared lag
+	// before concluding nothing stands.
 	fctx, fcancel := a.opCtx()
 	rec, found, findErr := ad.Find(fctx, in)
 	fcancel()
@@ -168,21 +189,7 @@ func (a *App) runEffectUnder(c *core.Case, def StepDef, mandateID string) {
 		a.settleOutcome(c.ID, def, dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note})
 		return
 	case findErr == nil && found:
-		const note = "found a record carrying our reference; nothing was sent"
-		extRef := str(rec, "id")
-		st, _ := a.ledger.Transition(key, func(x *core.Intent) {
-			x.State = core.IntentCommitted
-			x.ExternalRef = extRef
-			x.Evidence = spec.Evidence
-			x.Note = note
-		})
-		_ = a.emit(core.Receipt{
-			CaseID: c.ID, StepID: def.ID, Action: "effect.found_existing", ActorType: "agent",
-			ActorID: "dispatcher", Evidence: spec.Evidence,
-			Data: map[string]any{"action": e.Action, "adapter": ad.Name(),
-				"intent_key": core.Short(key), "external_ref": extRef, "note": note},
-		})
-		a.settleOutcome(c.ID, def, dispatchOutcome{intent: st, verdict: "done", evidence: spec.Evidence, note: note})
+		a.commitFound(c, def, in, ad, spec, rec)
 		return
 	}
 
@@ -196,6 +203,45 @@ func (a *App) runEffectUnder(c *core.Case, def StepDef, mandateID string) {
 	})
 	out := a.sendAndReadBack(in, def, true)
 	a.settleOutcome(c.ID, def, out)
+}
+
+// commitFound settles an intent whose record was found before sending:
+// committed with the contract's evidence, and nothing sent.
+func (a *App) commitFound(c *core.Case, def StepDef, in core.Intent, ad adapters.Adapter, spec adapters.ActionSpec, rec adapters.Record) {
+	const note = "found a record carrying our reference; nothing was sent"
+	extRef := str(rec, "id")
+	st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+		x.State = core.IntentCommitted
+		x.ExternalRef = extRef
+		x.Evidence = spec.Evidence
+		x.Note = note
+	})
+	_ = a.emit(core.Receipt{
+		CaseID: c.ID, StepID: def.ID, Action: "effect.found_existing", ActorType: "agent",
+		ActorID: "dispatcher", Evidence: spec.Evidence,
+		Data: map[string]any{"action": def.Effect.Action, "adapter": ad.Name(),
+			"intent_key": core.Short(in.Key), "external_ref": extRef, "note": note},
+	})
+	a.settleOutcome(c.ID, def, dispatchOutcome{intent: st, verdict: "done", evidence: spec.Evidence, note: note})
+}
+
+// foundStanding reports whether the intent's own record already stands in
+// the target with our values; if so it is settled as found, nothing sent.
+// Any other answer (nothing found, a lookup error, other values) leaves
+// the intent untouched for the full dispatch path to handle.
+func (a *App) foundStanding(c *core.Case, def StepDef, in core.Intent) bool {
+	ad, spec, err := a.adapters.Resolve(in.Action)
+	if err != nil {
+		return false
+	}
+	ctx, cancel := a.opCtx()
+	rec, found, err := ad.Find(ctx, in)
+	cancel()
+	if err != nil || !found || !a.foundMatches(ad, in) {
+		return false
+	}
+	a.commitFound(c, def, in, ad, spec, rec)
+	return true
 }
 
 // foundMatches grades a record found before sending the way read-back does:

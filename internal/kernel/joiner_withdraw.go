@@ -79,7 +79,7 @@ func (a *App) applyWithdrawal(ev joinerEvent) bool {
 // IN DOUBT.
 func (a *App) unsettledIntent(caseID, stepID string) bool {
 	for _, in := range a.ledger.All() {
-		if in.CaseID == caseID && in.StepID == stepID && (in.State == core.IntentPending || in.State == core.IntentInDoubt) {
+		if in.CaseID == caseID && in.StepID == stepID && (in.State == core.IntentPending || in.State == core.IntentInDoubt || in.State == core.IntentRetry) {
 			return true
 		}
 	}

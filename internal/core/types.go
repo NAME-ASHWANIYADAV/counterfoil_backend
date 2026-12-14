@@ -156,6 +156,10 @@ const (
 	IntentCommitted IntentState = "COMMITTED"
 	IntentInDoubt   IntentState = "IN_DOUBT"
 	IntentFailed    IntentState = "FAILED"
+	// IntentRetry is an in-doubt intent a person ordered retried: the next
+	// dispatch of its step looks for an existing record by the same
+	// reference before it sends anything.
+	IntentRetry IntentState = "RETRY_ORDERED"
 )
 
 // Intent is one business intent against an outside system: at most one

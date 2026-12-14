@@ -269,6 +269,8 @@ func TestG6FieldLeak(t *testing.T) {
 		}
 	}
 	ffText = append(ffText, kernel.FormatINR(ff.Total))
+	// The total as a step note or approval fact writes it (₹123456.00).
+	ffText = append(ffText, fmt.Sprintf("%.2f", ff.Total))
 	joinerText := []string{"kiran.79001@mail.example", "98765", "98,765"}
 
 	fields := reflect.TypeOf(core.Employee{})

@@ -1026,7 +1026,9 @@ func (a *App) runImpl(caseID string, def StepDef) {
 		}
 		update(map[string]any{"ff": ff, "ff_total": ff.Total, "ff_period": ff.Period})
 		a.markStepDone(caseID, def, "agent:ff_compute", false, "",
-			fmt.Sprintf("final settlement ₹%.2f (%d lines, each cited)", ff.Total, len(ff.Lines)))
+			// No amount in the note: a step's note shows to every role that
+			// sees the case; the amounts stay in the facts (case.ff).
+			fmt.Sprintf("final settlement computed (%d lines, each cited); amounts on the settlement page", len(ff.Lines)))
 	case "admin_row":
 		a.adminRowCheck(caseID, def)
 	case "payroll_status":

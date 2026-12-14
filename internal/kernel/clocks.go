@@ -96,7 +96,7 @@ func (a *App) tryCloseClocks(r core.Receipt) {
 			CaseID: r.CaseID, Action: "obligation.closed", ActorType: "system",
 			Evidence: r.Evidence,
 			Data: map[string]any{"obligation_id": ob.ID, "closed_by_receipt": r.Seq,
-				"on_time": fdate(time.Now()) <= ob.DueDate},
+				"on_time": fdate(a.today()) <= ob.DueDate},
 		})
 	}
 }
@@ -111,9 +111,9 @@ func evidenceAtLeast(got, need string) bool {
 }
 
 // refreshClocks flags clocks at risk (due within one working day) and
-// breached (past due). It runs on the engine tick.
+// breached (past due), on the app's clock. It runs on the engine tick.
 func (a *App) refreshClocks() {
-	today := fdate(time.Now())
+	today := fdate(a.today())
 	a.mu.Lock()
 	type change struct {
 		id   string

@@ -737,9 +737,19 @@ func TestMilestoneReportListsSkipped(t *testing.T) {
 		t.Fatalf("skipped = %+v", rep.Skipped)
 	}
 	for _, r := range e.a.Receipts(0, "") {
+		// Timestamps and hex digests can hold any digits: only what a
+		// receipt says is checked.
+		r.TS, r.Hash, r.PrevHash = time.Time{}, "", ""
+		data := map[string]any{}
+		for k, v := range r.Data {
+			if !strings.HasSuffix(k, "_key") && !strings.HasSuffix(k, "_hash") {
+				data[k] = v
+			}
+		}
+		r.Data = data
 		b, _ := json.Marshal(r)
 		if strings.Contains(string(b), "1990") || strings.Contains(string(b), ok.WorkEmail) {
-			t.Fatalf("receipt %d (%s) carries a birth year or an address", r.Seq, r.Action)
+			t.Fatalf("receipt %d (%s) carries a birth year or an address: %s", r.Seq, r.Action, b)
 		}
 	}
 }

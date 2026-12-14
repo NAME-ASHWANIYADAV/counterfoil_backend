@@ -353,6 +353,9 @@ func (a *App) fetchRoster() ([]hris.Associate, error) {
 	return a.roster.Delta(ctx, time.Time{})
 }
 
+// Today is the demo date every rule treats as today (yyyy-mm-dd).
+func (a *App) Today() string { return fdate(a.today()) }
+
 func (a *App) msDayState(d string) msDay {
 	a.mu.Lock()
 	defer a.mu.Unlock()

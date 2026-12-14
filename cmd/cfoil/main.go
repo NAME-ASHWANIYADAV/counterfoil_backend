@@ -255,6 +255,15 @@ func MocksMain(args []string) error {
 			return fmt.Errorf("CFOIL_HRIS_XLSX: %w", err)
 		}
 		fmt.Printf("cfoil-mocks: Darwinbox stand-in seeded with %d associates (%d data-quality issues)\n", len(assocs), len(quality))
+		var accts []mocksrv.DirectoryAccount
+		for _, as := range assocs {
+			if as.Status == "Active" || as.Status == "Inactive" {
+				accts = append(accts, mocksrv.DirectoryAccount{Email: as.WorkEmail, Name: as.Name, EmployeeID: as.ID, Enabled: as.Status == "Active"})
+			}
+		}
+		if n := s.SeedDirectory(accts); n > 0 {
+			fmt.Printf("cfoil-mocks: directory stand-in given %d mailboxes from the workbook\n", n)
+		}
 	} else {
 		mux.HandleFunc("GET /darwinbox/_standin/quality", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")

@@ -142,6 +142,42 @@ func (s *Server) seed(employeesPath string) error {
 	return nil
 }
 
+// DirectoryAccount is one mailbox to seed into the directory stand-in.
+type DirectoryAccount struct {
+	Email, Name, EmployeeID string
+	Enabled                 bool
+}
+
+// SeedDirectory adds the accounts the directory stand-in does not hold
+// yet (an existing account is never overwritten) and reports how many it
+// added. cfoil mocks seeds it from the HRIS workbook: Active people have an
+// enabled mailbox, Inactive people a disabled one, Pending joiners none.
+func (s *Server) SeedDirectory(accts []DirectoryAccount) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := s.services["directory"]
+	n := 0
+	for _, a := range accts {
+		if a.Email == "" {
+			continue
+		}
+		if _, ok := dir.Records[a.Email]; ok {
+			continue
+		}
+		status := "disabled"
+		if a.Enabled {
+			status = "enabled"
+		}
+		dir.Records[a.Email] = Record{"id": a.Email, "email": a.Email, "name": a.Name, "employee_id": a.EmployeeID,
+			"status": status, "enabled": a.Enabled, "updated": time.Now().UTC()}
+		n++
+	}
+	if n > 0 {
+		s.save()
+	}
+	return n
+}
+
 // ---------------------------------------------------------------- HTTP
 
 func (s *Server) Handler() http.Handler { return s.mux }

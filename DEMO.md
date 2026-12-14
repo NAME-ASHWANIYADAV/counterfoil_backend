@@ -135,6 +135,20 @@ name, with the reason; a bounce is fixed by correcting the same envelope), or wi
 re-render the offer from its edit page: every void and correction is its own RSV-2
 decision. Drills B1–B11 are the `TestB*` tests in `internal/kernel`.
 
+### Journey C · birthdays and work anniversaries (1 min)
+
+Activate the **milestones** package like the others (Meera **5529** + Dev **4418**), then
+start the demo with `CFOIL_HRIS_XLSX` set and a `CFOIL_DEMO_DATE` that falls on some
+birthdays or anniversaries. The scan runs at 09:00 IST over Active employees (catch-up
+until 23:59); as **Dev** → *Milestones* → **Run today's scan now** runs it at once. Each
+person gets one mail for the day (birthday and anniversary together in one), checked
+again at send time (still Active, no exit date passed, contract type, opt-out, an
+enabled mailbox), and one digest goes to the celebrations channel on working days.
+Run it again: nothing is sent twice (`MS-<id>-<event>-<year>`), and the mail stand-in
+shows one message each. The page lists what was skipped and why, and the records whose
+date of birth is missing. Greetings show the day and month only. Drills C1–C14 are the
+`TestC*` tests in `internal/kernel`.
+
 ## 7 · The audit room
 
 Sign in as **A. Kumar** → *Audit room* → click any receipt number in the chain: the

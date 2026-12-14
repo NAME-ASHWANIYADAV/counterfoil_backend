@@ -1,0 +1,42 @@
+{{define "milestones"}}{{template "head" .}}
+{{$d := .Data}}
+<div class="topbar"><h1>Milestones</h1>
+  <span class="crumb">birthdays and work anniversaries for {{$d.Rep.Date}}: sent, skipped and why, and what the HRIS data could not give. Day and month only; no age.</span></div>
+<main id="main">{{template "milestones-main" .}}</main>
+{{template "foot" .}}{{end}}
+
+{{define "milestones-main"}}
+{{$d := .Data}}
+<div class="stack">
+  <div class="statstrip">
+    <div class="sitem"><div class="v">{{len $d.Rep.Sent}}</div><div class="k">mails</div></div>
+    <div class="sitem"><div class="v">{{len $d.Rep.Skipped}}</div><div class="k">skipped</div></div>
+    <div class="sitem"><div class="v">{{len $d.Rep.Reported}}</div><div class="k">reported (data)</div></div>
+    <div class="sitem"><div class="v">{{if $d.Rep.Digest}}1{{else}}0{{end}}</div><div class="k">digest</div></div>
+    <div class="sitem wide"><div class="v" style="font-size:15px">{{if $d.Rep.Closed}}closed{{else if $d.Rep.Done}}run complete{{else if $d.Rep.Runs}}run not complete{{else}}not run yet{{end}}</div><div class="k">{{$d.Rep.Runs}} run(s) today; the scan runs at 09:00 IST</div></div>
+  </div>
+  {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin")}}{{if eq $d.Rep.Date $d.Today}}
+  <form method="post" action="/milestones/run"><button class="btn">Run today's scan now</button>
+    <span class="note">a milestone already sent or skipped is never sent again</span></form>
+  {{end}}{{end}}
+  <div class="card tight">
+    <div class="hd"><h2>Mails</h2></div>
+    <table class="t"><tr><th>Case</th><th>Milestones</th><th>Greeting</th><th>Evidence</th></tr>
+      {{range $d.Rep.Sent}}<tr><td><a href="/cases/{{.CaseID}}">{{.CaseID}}</a></td><td class="mono" style="font-size:11px">{{range .EventIDs}}{{.}} {{end}}</td><td>{{.Status}}</td><td>{{.Evidence}}</td></tr>{{end}}
+    </table>
+    {{if $d.Rep.Digest}}<p class="note">Digest: <a href="/cases/{{$d.Rep.Digest}}">{{$d.Rep.Digest}}</a></p>{{end}}
+  </div>
+  <div class="card tight">
+    <div class="hd"><h2>Skipped</h2></div>
+    <table class="t"><tr><th>Milestone</th><th>Why</th></tr>
+      {{range $d.Rep.Skipped}}<tr><td class="mono">{{.CaseID}}</td><td>{{.Reason}}</td></tr>{{end}}
+    </table>
+  </div>
+  <div class="card tight">
+    <div class="hd"><h2>Reported</h2><span class="note">records that cannot give a milestone: nothing is guessed</span></div>
+    <table class="t"><tr><th>Associate</th><th>Problem</th></tr>
+      {{range $d.Rep.Reported}}<tr><td class="mono">{{.AssociateID}}</td><td>{{.Problem}}</td></tr>{{end}}
+    </table>
+  </div>
+</div>
+{{end}}

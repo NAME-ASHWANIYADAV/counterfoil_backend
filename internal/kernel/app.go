@@ -598,6 +598,11 @@ func (a *App) apply(r core.Receipt) {
 			a.tasks[cp.ID] = &cp
 			a.noteID("task", cp.ID)
 		}
+	case "employee.manager.changed":
+		if e, ok := a.employees[str(d, "employee_id")]; ok {
+			e.ManagerID = str(d, "to")
+			a.employees[e.ID] = e
+		}
 	case "task.reassigned":
 		if t := a.tasks[str(d, "task_id")]; t != nil {
 			t.UserID = str(d, "to")

@@ -322,6 +322,16 @@ func (a *App) createApproval(c *core.Case, def StepDef) {
 	emp, _ := a.Employee(c.EmployeeID)
 	rdef, _ := a.ReservedByID(def.Reserved)
 	approver := a.resolveApprover(emp, rdef)
+	away, awayOK := a.approversFor(c.ID).awayOn(approver, a.today())
+	delegated := ""
+	if awayOK {
+		// G2: a delegate from config decides only when they hold the
+		// decision's reserved role and are not the case's subject.
+		if d, ok := a.User(away.Delegate); ok && d.ID != approver && d.Role == rdef.ApproverRole &&
+			(d.EmpID == "" || d.EmpID != c.EmployeeID) {
+			delegated, approver = approver, d.ID
+		}
+	}
 	id := fmt.Sprintf("AP-%04d", a.next("approval"))
 
 	req, facts := a.approvalRequest(c, def, emp)
@@ -336,6 +346,16 @@ func (a *App) createApproval(c *core.Case, def StepDef) {
 		Data: map[string]any{"approval": ap, "request_hash": core.MustHashCanon(req),
 			"approver": approver, "reserved": def.Reserved},
 	})
+	switch {
+	case delegated != "":
+		_ = a.emit(core.Receipt{CaseID: c.ID, StepID: def.ID, Action: "approval.delegated", ActorType: "system",
+			ActorID: "resolver", Data: map[string]any{"approval_id": id, "from": delegated, "to": approver,
+				"why": fmt.Sprintf("%s is away %s to %s (rules/approvers.json)", a.userName(delegated), away.From, away.To)}})
+	case awayOK:
+		a.openCaseInDoubt(c.ID, fmt.Sprintf(
+			"approval %s (%s) is for %s, who is away %s to %s, and no delegate holding the %s role is on file: it stays with them; HR Ops decides who acts (never approved by silence)",
+			id, def.Reserved, a.userName(approver), away.From, away.To, rdef.ApproverRole))
+	}
 	a.setStep(c.ID, def.ID, core.StepWaiting, "", false, "",
 		fmt.Sprintf("waiting for %s (%s)", a.userName(approver), def.Reserved))
 }

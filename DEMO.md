@@ -140,12 +140,15 @@ decision. Drills B1–B11 are the `TestB*` tests in `internal/kernel`.
 Activate the **milestones** package like the others (Meera **5529** + Dev **4418**), then
 start the demo with `CFOIL_HRIS_XLSX` set and a `CFOIL_DEMO_DATE` that falls on some
 birthdays or anniversaries. The scan runs at 09:00 IST over Active employees (catch-up
-until 23:59); as **Dev** → *Milestones* → **Run today's scan now** runs it at once. Each
+until 23:59); as **Dev** → *Milestones* → **Run today's scan now** starts it at once (mails are paced, so
+reload the page to see them land). Each
 person gets one mail for the day (birthday and anniversary together in one), checked
 again at send time (still Active, no exit date passed, contract type, opt-out, an
 enabled mailbox), and one digest goes to the celebrations channel on working days.
-Run it again: nothing is sent twice (`MS-<id>-<event>-<year>`), and the mail stand-in
-shows one message each. The page lists what was skipped and why, and the records whose
+Run it again: a milestone the ledger already holds as sent or skipped
+(`MS-<id>-<event>-<year>`) is not sent again, and the mail stand-in shows one message
+each; a send whose outcome is unknown goes to *In doubt* for a person, and a retry looks
+for the mail by its reference first. The page lists what was skipped and why, and the records whose
 date of birth is missing. Greetings show the day and month only. Drills C1–C14 are the
 `TestC*` tests in `internal/kernel`.
 

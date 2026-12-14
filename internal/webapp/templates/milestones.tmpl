@@ -17,7 +17,7 @@
   </div>
   {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin")}}{{if eq $d.Rep.Date $d.Today}}
   <form method="post" action="/milestones/run"><button class="btn">Run today's scan now</button>
-    <span class="note">a milestone already sent or skipped is never sent again</span></form>
+    <span class="note">a milestone the ledger holds as sent or skipped is not sent again; an unknown outcome goes to In doubt</span></form>
   {{end}}{{end}}
   <div class="card tight">
     <div class="hd"><h2>Mails</h2></div>

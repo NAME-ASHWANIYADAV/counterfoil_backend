@@ -1,0 +1,103 @@
+package kernel
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"counterfoil/internal/core"
+	"counterfoil/internal/mocksrv"
+)
+
+// newTestApp builds a kernel against a fresh mock server, both in temp
+// dirs. The signer URL is unreachable on purpose: appends still work, the
+// checkpoint signatures simply do not arrive.
+func newTestApp(t *testing.T) (*App, *httptest.Server) {
+	t.Helper()
+	root := filepath.Join("..", "..")
+	rules := filepath.Join(root, "rules")
+
+	ms, err := mocksrv.New(t.TempDir(), filepath.Join(rules, "employees.json"))
+	if err != nil {
+		t.Fatalf("mocksrv.New: %v", err)
+	}
+	srv := httptest.NewServer(ms.Handler())
+	t.Cleanup(srv.Close)
+
+	a, err := New(Config{
+		DataDir:         t.TempDir(),
+		MocksURL:        srv.URL,
+		SignerURL:       "http://127.0.0.1:1",
+		ExtDir:          filepath.Join(root, "extensions"),
+		PolicyPath:      filepath.Join(root, "policy", "reserved.json"),
+		RulesPath:       filepath.Join(rules, "rulepack.json"),
+		UsersPath:       filepath.Join(rules, "users.json"),
+		EmployeesPath:   filepath.Join(rules, "employees.json"),
+		DispatchTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("kernel.New: %v", err)
+	}
+	// Release the open log files before TempDir removal (Windows refuses
+	// to delete open files). Cleanups run last-in-first-out.
+	t.Cleanup(func() {
+		_ = a.chain.Close()
+		_ = a.ledger.Close()
+		_ = a.chat.Close()
+		_ = a.svy.Close()
+	})
+	return a, srv
+}
+
+// openTestCase emits a case.opened receipt the way onboarding.go does,
+// with every step of the package pending.
+func openTestCase(t *testing.T, a *App, caseID, pkg, empID string) *core.Case {
+	t.Helper()
+	p, ok := a.PackageByName(pkg)
+	if !ok {
+		t.Fatalf("no package %q", pkg)
+	}
+	c := core.Case{
+		ID: caseID, Package: pkg, EmployeeID: empID, Status: core.CaseOpen,
+		OpenedAt: time.Now().UTC(), Steps: map[string]*core.StepState{},
+		Facts: map[string]any{},
+	}
+	for _, s := range p.Manifest.Steps {
+		c.Steps[s.ID] = &core.StepState{ID: s.ID, N: s.N, Status: core.StepPending}
+	}
+	if err := a.emit(core.Receipt{
+		CaseID: caseID, Action: "case.opened", ActorType: "system", ActorID: "test",
+		Data: map[string]any{"case": c, "note": "opened by a characterization test"},
+	}); err != nil {
+		t.Fatalf("emit case.opened: %v", err)
+	}
+	got, ok := a.Case(caseID)
+	if !ok {
+		t.Fatalf("case %s not in state after case.opened", caseID)
+	}
+	return got
+}
+
+// mockRecords reads the mock's own records for a collection such as
+// "itsm/tickets". A non-empty clientRef filters by our reference.
+func mockRecords(t *testing.T, srv *httptest.Server, collection, clientRef string) []map[string]any {
+	t.Helper()
+	u := srv.URL + "/" + collection
+	if clientRef != "" {
+		u += "?client_ref=" + url.QueryEscape(clientRef)
+	}
+	resp, err := http.Get(u)
+	if err != nil {
+		t.Fatalf("GET %s: %v", u, err)
+	}
+	defer resp.Body.Close()
+	var recs []map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&recs); err != nil {
+		t.Fatalf("decode %s: %v", u, err)
+	}
+	return recs
+}

@@ -650,8 +650,11 @@ func (a *App) reassignLeaverWork(c *core.Case) {
 			leaver = u.ID
 		}
 	}
+	// No task or approval is created while the leaver's work is swept,
+	// so none is left behind with them.
+	a.workMu.Lock()
+	defer a.workMu.Unlock()
 	if leaver != "" {
-		to, why := a.leaverSuccessor(c.EmployeeID)
 		a.mu.Lock()
 		var aps []core.Approval
 		for _, ap := range a.approvals {
@@ -680,13 +683,11 @@ func (a *App) reassignLeaverWork(c *core.Case) {
 				ActorID: "kernel", Data: map[string]any{"approval_id": ap.ID, "from": leaver, "to": nto, "why": nwhy}})
 		}
 		for _, t := range tasks {
-			tto, twhy := to, why
-			if u, ok := a.User(tto); ok && u.EmpID != "" {
-				if tc, ok := a.Case(t.CaseID); ok && tc.EmployeeID == u.EmpID {
-					// Never the subject of the task's own case.
-					tto, twhy = a.taskOwner(core.Task{Role: "hrops"}), "the leaver's access is off; their manager is this case's subject: reassigned to HR Ops"
-				}
+			subject := ""
+			if tc, ok := a.Case(t.CaseID); ok {
+				subject = tc.EmployeeID
 			}
+			tto, twhy := a.leaverSuccessor(c.EmployeeID, leaver, t.Role, subject)
 			_ = a.emit(core.Receipt{CaseID: t.CaseID, StepID: t.StepID, Action: "task.reassigned", ActorType: "system",
 				ActorID: "kernel", Data: map[string]any{"task_id": t.ID, "from": leaver, "to": tto, "why": twhy}})
 		}
@@ -717,7 +718,8 @@ func (a *App) approvalSuccessor(ap core.Approval, leaver string) (string, string
 		}
 	}
 	eligible := func(u core.User) bool {
-		return !excluded[u.ID] && u.ID != opener && (u.EmpID == "" || (u.EmpID != c.EmployeeID && u.EmpID != opener))
+		return !excluded[u.ID] && u.ID != opener &&
+			(u.EmpID == "" || (u.EmpID != c.EmployeeID && u.EmpID != opener && !a.AccessOff(u.EmpID)))
 	}
 	users := a.Users()
 	sort.Slice(users, func(i, j int) bool { return users[i].ID < users[j].ID })
@@ -746,21 +748,38 @@ func (a *App) approvalSuccessor(ap core.Approval, leaver string) (string, string
 	return "", ""
 }
 
-// leaverSuccessor is who takes a leaver's tasks, and why.
-func (a *App) leaverSuccessor(empID string) (string, string) {
-	emp, _ := a.Employee(empID)
-	mid := emp.ManagerID
-	for hop := 0; hop < 3 && mid != "" && mid != empID; hop++ {
-		for _, u := range a.Users() {
-			if u.EmpID == mid {
-				return u.ID, "the leaver's access is off: reassigned to their manager (reporting line)"
+// leaverSuccessor is who takes one of a leaver's tasks, and why: someone
+// holding the task's role, with access on, never the task case's subject.
+// A manager's task goes to the first such manager in the leaver's
+// reporting line; another role's task to another holder of that role.
+// Else HR Ops.
+func (a *App) leaverSuccessor(empID, leaver, role, subject string) (string, string) {
+	users := a.Users()
+	sort.Slice(users, func(i, j int) bool { return users[i].ID < users[j].ID })
+	fits := func(u core.User) bool {
+		return u.ID != leaver && u.Role == role && (u.EmpID == "" || (u.EmpID != subject && !a.AccessOff(u.EmpID)))
+	}
+	if role == "manager" {
+		emp, _ := a.Employee(empID)
+		mid := emp.ManagerID
+		for hop := 0; hop < 3 && mid != "" && mid != empID; hop++ {
+			for _, u := range users {
+				if u.EmpID == mid && fits(u) {
+					return u.ID, "the leaver's access is off: reassigned to their manager (reporting line)"
+				}
+			}
+			m, ok := a.Employee(mid)
+			if !ok {
+				break
+			}
+			mid = m.ManagerID
+		}
+	} else if role != "" && role != "leaver" {
+		for _, u := range users {
+			if fits(u) {
+				return u.ID, "the leaver's access is off: reassigned to another holder of the " + role + " role"
 			}
 		}
-		m, ok := a.Employee(mid)
-		if !ok {
-			break
-		}
-		mid = m.ManagerID
 	}
-	return a.taskOwner(core.Task{Role: "hrops"}), "the leaver's access is off and no manager in the reporting line has a sign-in: reassigned to HR Ops"
+	return a.taskOwner(core.Task{Role: "hrops"}), "the leaver's access is off and no one holding the task's role (in the reporting line, for a manager's task) qualifies: reassigned to HR Ops"
 }

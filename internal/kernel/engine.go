@@ -351,6 +351,10 @@ func (a *App) createApproval(c *core.Case, def StepDef) {
 		_ = a.emit(core.Receipt{CaseID: c.ID, StepID: def.ID, Action: "approval.delegated", ActorType: "system",
 			ActorID: "resolver", Data: map[string]any{"approval_id": id, "from": delegated, "to": approver,
 				"why": fmt.Sprintf("%s is away %s to %s (rules/approvers.json)", a.userName(delegated), away.From, away.To)}})
+	case approver == "":
+		a.openCaseInDoubt(c.ID, fmt.Sprintf(
+			"approval %s (%s) has no approver: no one holding the %s role qualifies (access on, not the case's subject); HR Ops decides who acts (never approved by silence)",
+			id, def.Reserved, rdef.ApproverRole))
 	case awayOK:
 		a.openCaseInDoubt(c.ID, fmt.Sprintf(
 			"approval %s (%s) is for %s, who is away %s to %s, and no delegate holding the %s role is on file: it stays with them; HR Ops decides who acts (never approved by silence)",
@@ -365,13 +369,21 @@ func (a *App) createApproval(c *core.Case, def StepDef) {
 func (a *App) resolveApprover(emp core.Employee, rdef ReservedDef) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	ids := make([]string, 0, len(a.users))
+	for id := range a.users {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	// Never someone whose access is off (D11): their open work has moved
+	// on, and new work must not go back to them.
+	usable := func(u core.User) bool { return u.EmpID == "" || !a.accessOffLocked(u.EmpID) }
 	switch rdef.ApproverRole {
 	case "manager":
 		mid := emp.ManagerID
 		for hop := 0; hop < 3 && mid != ""; hop++ {
 			if mid != emp.ID {
-				for _, u := range a.users {
-					if u.EmpID == mid && u.Role == "manager" {
+				for _, id := range ids {
+					if u := a.users[id]; u.EmpID == mid && u.Role == "manager" && usable(u) {
 						return u.ID
 					}
 				}
@@ -383,13 +395,35 @@ func (a *App) resolveApprover(emp core.Employee, rdef ReservedDef) string {
 			mid = m.ManagerID
 		}
 	default:
-		for _, u := range a.users {
-			if u.Role == rdef.ApproverRole {
+		for _, id := range ids {
+			// Never the decision's own subject.
+			if u := a.users[id]; u.Role == rdef.ApproverRole && usable(u) && (u.EmpID == "" || u.EmpID != emp.ID) {
 				return u.ID
 			}
 		}
 	}
 	return ""
+}
+
+// accessOffLocked reports whether the person's access is off: an exit
+// case of theirs has disabled the account. Called with a.mu held.
+func (a *App) accessOffLocked(empID string) bool {
+	for _, c := range a.cases {
+		if c.Package == "exits" && c.EmployeeID == empID {
+			if st := c.Steps["disable"]; st != nil && st.Status == core.StepDone {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// AccessOff reports whether the person's access is off (an exit case of
+// theirs disabled the account).
+func (a *App) AccessOff(empID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.accessOffLocked(empID)
 }
 
 func (a *App) userName(id string) string {

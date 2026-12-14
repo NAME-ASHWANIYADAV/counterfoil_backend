@@ -96,7 +96,7 @@ var ruleSets = map[string]ruleSet{
 		install: func(a *App, v any) { a.allowlist.Store(v.(*Allowlist)) },
 		dryRun: func(_ *App, _, nv any) []string {
 			n := nv.(*Allowlist)
-			return []string{fmt.Sprintf("%d mailboxes and %d domains on the demo recipient allowlist", len(n.Mailboxes), len(n.Domains))}
+			return []string{fmt.Sprintf("%d mailboxes, %d domains and %d chat channels on the demo recipient allowlist; every send to anyone else is refused", len(n.Mailboxes), len(n.Domains), len(n.Channels))}
 		}},
 }
 
@@ -823,6 +823,59 @@ type Allowlist struct {
 	Note      string   `json:"note,omitempty"`
 	Mailboxes []string `json:"mailboxes"`
 	Domains   []string `json:"domains"`
+	Channels  []string `json:"channels"` // chat channels a post may go to
+}
+
+// messageRecipient names, per sending action, the argument that says who
+// receives it. Every other action sends no message.
+var messageRecipient = map[string]string{
+	"mail.send":              "email",
+	"esign.envelope.create":  "signer_email",
+	"esign.envelope.correct": "signer_email",
+	"chat.post":              "channel",
+}
+
+// recipientRefusal checks a send's recipient against the allowlist in
+// force (O2). It returns why the send is refused ("" when it may go) and
+// the recipient's hash: a refusal is receipted with the hash, never the
+// address. No allowlist in force refuses every send.
+func recipientRefusal(al *Allowlist, action string, args map[string]any) (string, string) {
+	field, ok := messageRecipient[action]
+	if !ok {
+		return "", ""
+	}
+	to, _ := args[field].(string)
+	to = strings.TrimSpace(to)
+	h := core.Hash([]byte(to))
+	switch {
+	case to == "":
+		return action + " has no recipient: nothing is sent", h
+	case al == nil:
+		return "no recipient allowlist is in force: nothing is sent (rules/allowlist.json)", h
+	}
+	if field == "channel" {
+		for _, c := range al.Channels {
+			if c == to {
+				return "", h
+			}
+		}
+		return fmt.Sprintf("the chat channel (sha256 %s) is not on the recipient allowlist in force: nothing is sent", core.Short(h)), h
+	}
+	addr := strings.ToLower(to)
+	for _, m := range al.Mailboxes {
+		if strings.ToLower(strings.TrimSpace(m)) == addr {
+			return "", h
+		}
+	}
+	if at := strings.LastIndexByte(addr, '@'); at > 0 {
+		dom := addr[at+1:]
+		for _, d := range al.Domains {
+			if strings.ToLower(strings.TrimSpace(d)) == dom {
+				return "", h
+			}
+		}
+	}
+	return fmt.Sprintf("the recipient (sha256 %s) is not on the recipient allowlist in force: nothing is sent", core.Short(h)), h
 }
 
 func parseAllowlist(_ *App, b []byte) (any, error) {
@@ -841,6 +894,11 @@ func parseAllowlist(_ *App, b []byte) (any, error) {
 	for _, d := range l.Domains {
 		if d == "" || strings.ContainsAny(d, "@ ") {
 			return nil, fmt.Errorf("allowlist: %q is not a domain", d)
+		}
+	}
+	for _, c := range l.Channels {
+		if strings.TrimSpace(c) == "" {
+			return nil, fmt.Errorf("allowlist: an empty chat channel")
 		}
 	}
 	return &l, nil

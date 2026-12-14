@@ -70,6 +70,18 @@ func (a *App) runEffectUnder(c *core.Case, def StepDef, mandateID string) {
 			a.refuseEffect(c.ID, def, req, refusalReason(err, ad.Name()))
 			return
 		}
+		// O2: a mail, an envelope or a chat post goes only to a recipient
+		// on the allowlist in force. The receipt carries the recipient's
+		// hash, never the address; HR Ops decides what happens next.
+		if why, h := recipientRefusal(a.Allowlist(), e.Action, args); why != "" {
+			_ = a.emit(core.Receipt{
+				CaseID: c.ID, StepID: def.ID, Action: "effect.refused", ActorType: "system",
+				Data: map[string]any{"action": e.Action, "reason": why, "recipient_hash": h,
+					"request_hash": core.MustHashCanon(req)},
+			})
+			a.openInDoubt(c.ID, def.ID, "", "hrops", "dispatch refused: "+why, nil)
+			return
+		}
 	}
 
 	mandate, gateErr := a.gateEffect(c.ID, e.Action, args, mandateID)

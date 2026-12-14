@@ -4,6 +4,7 @@ package adaptertest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"time"
@@ -109,8 +110,29 @@ func (f *Fake) ReadBack(_ context.Context, in core.Intent, _ adapters.Reply) (ad
 	if !ok {
 		return adapters.Verdict{State: adapters.StateNotApplied, Evidence: core.EvObserved, Note: "no record found"}, nil
 	}
+	if stored, ok := rec["args"].(map[string]any); ok && !argsMatch(stored, in.Args) {
+		return adapters.Verdict{State: adapters.StateNotApplied, Evidence: core.EvObserved,
+			Note: "a record carries our reference but its values differ from ours"}, nil
+	}
 	id, _ := rec["id"].(string)
 	return adapters.Verdict{State: adapters.StateApplied, Evidence: core.EvAttributed, ExternalRef: id}, nil
+}
+
+// argsMatch is the check a real adapter makes: every field we hold that the
+// record also holds must agree. A field the record lacks is not held against it.
+func argsMatch(rec, want map[string]any) bool {
+	for k, w := range want {
+		g, ok := rec[k]
+		if !ok {
+			continue
+		}
+		wb, _ := json.Marshal(w)
+		gb, _ := json.Marshal(g)
+		if string(wb) != string(gb) {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *Fake) Health(context.Context) adapters.Health {

@@ -427,3 +427,39 @@ func TestReconcileHonoursLag(t *testing.T) {
 		t.Fatalf("SendCount = %d, want 1", f.SendCount)
 	}
 }
+
+// A record under our reference whose values differ from our args is not
+// proof that our send landed: it must not be marked done, nothing is sent,
+// and a person is asked.
+func TestFindBeforeSendStaleRecordIsInDoubt(t *testing.T) {
+	f := newFake(exitsFields, nil)
+	a, c, def := fakeExitApp(t, f, "EXIT-L3")
+	spec, _ := f.Spec.Spec("itsm.ticket.create")
+	args := a.effectArgs(c, def)
+	key := core.IntentKey(c.ID, def.ID, def.Effect.Action, spec.IdentityArgs(args))
+	stale := map[string]any{}
+	for k, v := range args {
+		stale[k] = v
+	}
+	stale["employee_id"] = "STALE-VALUE"
+	f.Records[core.Short(key)] = adapters.Record{"ref": core.Short(key), "id": "fake-stale", "args": stale}
+
+	a.runEffect(c, def)
+
+	if f.SendCount != 0 {
+		t.Fatalf("SendCount = %d, want 0", f.SendCount)
+	}
+	in := onlyIntent(t, a)
+	if in.State == core.IntentCommitted {
+		t.Fatalf("intent COMMITTED on a record whose values differ")
+	}
+	if st := mustCase(t, a, c.ID).Steps["asset_ticket"]; st.Status == core.StepDone {
+		t.Fatal("step marked done on a stale record")
+	}
+	if items := a.InDoubt(true); len(items) != 1 || items[0].IntentKey != key {
+		t.Fatalf("in-doubt items = %+v, want one for the intent", items)
+	}
+	if n := receiptCount(t, a, "effect.found_existing"); n != 0 {
+		t.Fatalf("effect.found_existing receipts = %d, want 0", n)
+	}
+}

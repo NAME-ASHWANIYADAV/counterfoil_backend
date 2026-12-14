@@ -129,6 +129,16 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 		})
 		a.settleOutcome(c.ID, def, dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note})
 		return
+	case findErr == nil && found && !a.foundMatches(ad, in):
+		// A record carries our reference but not our values (for example
+		// an older DOJ or amount). It is not proof our send landed, and
+		// sending again could duplicate it: a person decides.
+		st, _ := a.ledger.Transition(key, func(x *core.Intent) {
+			x.State = core.IntentInDoubt
+			x.Note = "found a record carrying our reference, but its values differ from ours; nothing was sent"
+		})
+		a.settleOutcome(c.ID, def, dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note})
+		return
 	case findErr == nil && found:
 		const note = "found a record carrying our reference; nothing was sent"
 		extRef := str(rec, "id")
@@ -158,6 +168,15 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 	})
 	out := a.sendAndReadBack(in, def, true)
 	a.settleOutcome(c.ID, def, out)
+}
+
+// foundMatches grades a record found before sending the way read-back does:
+// through the adapter, which checks the record's fields against our args.
+func (a *App) foundMatches(ad adapters.Adapter, in core.Intent) bool {
+	ctx, cancel := a.opCtx()
+	defer cancel()
+	v, err := ad.ReadBack(ctx, in, adapters.Reply{})
+	return err == nil && v.State == adapters.StateApplied
 }
 
 // refuseEffect records a refusal made before the ledger was touched and

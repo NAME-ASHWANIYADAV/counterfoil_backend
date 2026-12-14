@@ -465,6 +465,11 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 			args["buyout_amount_inr"] = 0.0
 		}
 	}
+	if approve {
+		if err := a.precheckChange(ap, userID); err != nil {
+			return err
+		}
+	}
 	status := core.ApprovalRejected
 	if approve {
 		status = core.ApprovalGranted

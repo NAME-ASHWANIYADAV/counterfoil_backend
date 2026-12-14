@@ -255,7 +255,7 @@ func (a *App) offerApproval(c *core.Case, def StepDef) (map[string]any, []core.F
 		why := "the offer is withdrawn: " + factStr(c, "withdraw_reason")
 		if factStr(c, "pending_action") == "revision" {
 			why = fmt.Sprintf("the offer is revised (revision %s, document sha256 %s); the revised document comes to you next for its own approval",
-				factStr(c, "revise_round"), core.Short(factStr(c, "document_hash")))
+				factStr(c, "revise_round"), core.Short(str(asMap(c.Facts["revision_draft"]), "document_hash")))
 		}
 		return req, []core.Fact{cand,
 			{Label: "Envelope to void", Value: factStr(c, "void_envelope") + " (" + factStr(c, "envelope_status") + ")", Source: "e-signature system, read back"},

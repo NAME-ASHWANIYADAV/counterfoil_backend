@@ -375,3 +375,110 @@ func TestForeignVoidGoesToOwner(t *testing.T) {
 		t.Fatalf("item %+v: want the foreign void with its reason for the named owner", it)
 	}
 }
+
+// sentDraft sends an offer for d and returns its case and envelope.
+func (e *hookEnv) sentDraft(t *testing.T, d OfferDraft) (string, string) {
+	t.Helper()
+	id, err := e.a.StartOffer("dev", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveOffer(t, e.a, id)
+	waitFor(t, "the envelope awaited", func() bool {
+		c, _ := e.a.Case(id)
+		return stepStatus(e.a, id, "signature") == core.StepRunning && factStr(c, "envelope_id") != ""
+	})
+	c, _ := e.a.Case(id)
+	return id, factStr(c, "envelope_id")
+}
+
+// The duplicate-owner check is made again when HR Admin grants the
+// correction, and an address pending in another open case's correction
+// is refused.
+func TestCorrectionOwnerRecheckedAtGrant(t *testing.T) {
+	e := newHookEnv(t)
+	id, env := e.sent(t)
+	d2 := offerDraft()
+	d2.AssociateID, d2.PersonalEmail = "59730", "other.cand@mail.example"
+	id2, env2 := e.sentDraft(t, d2)
+	e.admin(t, "/admin/esign/envelopes/"+env+"/status?status=bounced")
+	e.admin(t, "/admin/esign/envelopes/"+env2+"/status?status=bounced")
+	const x = "shared.addr@mail.example"
+	if err := e.a.CorrectOfferAddress(id, "dev", x); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.a.CorrectOfferAddress(id2, "dev", x); err == nil {
+		t.Fatal("an address pending in another case's correction was accepted")
+	}
+	// Meanwhile someone else comes to own the address.
+	if err := e.a.contacts.Append(contactRecord{EmployeeID: "EMP-0999", PersonalEmail: x}); err != nil {
+		t.Fatal(err)
+	}
+	ap := openApproval(e.a, id)
+	if err := e.a.DecideApproval(ap.ID, "meera", "5529", true, nil, ""); err == nil {
+		t.Fatal("a correction to an address another person now owns was granted")
+	}
+	if got := e.a.offerEmail(id); got != offerDraft().PersonalEmail {
+		t.Fatalf("address on file %q, want the original", got)
+	}
+	found := false
+	for _, it := range e.a.InDoubt(true) {
+		if it.CaseID == id && it.OwnerID == "dev" && strings.Contains(it.Reason, "EMP-0999") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the refused grant did not go to the named owner")
+	}
+	if rec := e.envelopeRecord(t, env); rec["recipients"].(map[string]any)["signers"].([]any)[0].(map[string]any)["email"] != offerDraft().PersonalEmail {
+		t.Fatal("the envelope was corrected")
+	}
+}
+
+// A revision HR Admin rejects leaves the case exactly as it was: the
+// previous document and terms in force, no new contact on file, and the
+// original envelope still the live one.
+func TestRejectedRevisionLeavesCaseUnchanged(t *testing.T) {
+	e := newHookEnv(t)
+	id, env := e.sent(t)
+	before, _ := e.a.Case(id)
+	keep := map[string]any{}
+	for _, k := range []string{"document_hash", "offer_gross_inr", "personal_email_hash", "envelope_id", "template_version"} {
+		keep[k] = before.Facts[k]
+	}
+	d := offerDraft()
+	d.MonthlyGross = 150000
+	d.PersonalEmail = "asha.revised@mail.example"
+	if err := e.a.ReviseOffer(id, "dev", d); err != nil {
+		t.Fatal(err)
+	}
+	ap := openApproval(e.a, id)
+	if err := e.a.DecideApproval(ap.ID, "meera", "5529", false, nil, "terms not agreed"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := e.a.Case(id)
+	for k, v := range keep {
+		if after.Facts[k] != v {
+			t.Fatalf("fact %s = %v after the rejection, want %v", k, after.Facts[k], v)
+		}
+	}
+	if factStr(after, "pending_action") != "" {
+		t.Fatal("the rejected revision is still pending")
+	}
+	if got := e.a.offerEmail(id); got != offerDraft().PersonalEmail {
+		t.Fatalf("address on file %q, want the original", got)
+	}
+	if owner := e.a.contactOwner(d.PersonalEmail); owner != "" {
+		t.Fatalf("the revised address is on file for %s", owner)
+	}
+	if rec := e.envelopeRecord(t, env); rec["status"] != "sent" {
+		t.Fatalf("original envelope %v, want still sent", rec["status"])
+	}
+	if stepStatus(e.a, id, "signature") != core.StepRunning {
+		t.Fatal("the original envelope is no longer awaited")
+	}
+	doc, err := e.a.OfferDocument(id)
+	if err != nil || core.Hash(doc) != keep["document_hash"] {
+		t.Fatal("the document in force is not the original")
+	}
+}

@@ -103,9 +103,12 @@ func (a *App) WithdrawOffer(caseID, byUserID, reason string) error {
 }
 
 // ReviseOffer is HR Ops revising an offer that is already out (B11). The
-// revised document is rendered now; a live envelope is voided under its
-// own RSV-2 approval first, then the revised document goes to HR Admin for
-// a new mandate and a new envelope.
+// revised document is rendered and stored, but held as a draft: the
+// terms and document in force do not change, and a new address is not on
+// file, until the revision is applied. With a live envelope that is once
+// HR Admin's void (RSV-2) has landed; with a declined or expired one, at
+// once. Either way the revised document then needs its own mandate for a
+// new envelope. A rejected void leaves the case exactly as it was.
 func (a *App) ReviseOffer(caseID, byUserID string, d OfferDraft) error {
 	c, err := a.openOffer(caseID, byUserID)
 	if err != nil {
@@ -125,29 +128,25 @@ func (a *App) ReviseOffer(caseID, byUserID string, d OfferDraft) error {
 	if err != nil {
 		return err
 	}
-	hash, facts, err := a.renderOffer(caseID, d)
+	hash, draft, err := a.renderOffer(caseID, d)
 	if err != nil {
 		return err
 	}
 	if hash == factStr(c, "document_hash") {
 		return fmt.Errorf("nothing changed: the document is the same")
 	}
-	if a.offerEmail(caseID) != d.PersonalEmail {
-		if owner := a.contactOwner(d.PersonalEmail); owner != "" && owner != c.EmployeeID {
-			return fmt.Errorf("possible duplicate record: the personal address is already on file for %s", owner)
-		}
-		if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: caseID, PersonalEmail: d.PersonalEmail}); err != nil {
+	round := strconv.Itoa(countRendered(a, caseID) + 1)
+	if d.PersonalEmail != a.offerEmail(caseID) {
+		if err := a.addressFree(caseID, c.EmployeeID, d.PersonalEmail); err != nil {
 			return err
 		}
+		if err := a.pendingContacts.Append(pendingContact{CaseID: caseID, Step: "rev" + round, PersonalEmail: d.PersonalEmail}); err != nil {
+			return err
+		}
+	} else {
+		delete(draft, "personal_email_hash")
 	}
-	a.revokeMandates(caseID, "the offer was revised")
-	rev := countRendered(a, caseID) + 1
-	if err := a.emitRendered(caseID, byUserID, d, hash, rev); err != nil {
-		return err
-	}
-	round := strconv.Itoa(rev)
-	facts["pending_action"] = "revision"
-	facts["revise_round"] = round
+	facts := map[string]any{"pending_action": "revision", "revise_round": round, "revision_draft": draft, "revision_by": byUserID}
 	live := envelopeLive(factStr(c, "envelope_status"))
 	if live {
 		facts["void_step"] = "void@rev" + round
@@ -155,7 +154,7 @@ func (a *App) ReviseOffer(caseID, byUserID string, d OfferDraft) error {
 		facts["void_reason"] = "Offer " + caseID + " replaced by revision " + round
 	}
 	if err := a.emit(core.Receipt{CaseID: caseID, StepID: "draft", Action: "case.updated", ActorType: "human", ActorID: byUserID,
-		Data: map[string]any{"facts": facts, "note": "offer revised by HR Ops after it was sent"}}); err != nil {
+		Data: map[string]any{"facts": facts, "note": "revised offer drafted by HR Ops; held until the revision is applied"}}); err != nil {
 		return err
 	}
 	if live {
@@ -163,6 +162,54 @@ func (a *App) ReviseOffer(caseID, byUserID string, d OfferDraft) error {
 	}
 	a.Evaluate(caseID)
 	return nil
+}
+
+// addressFree refuses an address on file for someone else, or pending in
+// another open offer's correction or revision.
+func (a *App) addressFree(caseID, empID, email string) error {
+	if owner := a.contactOwner(email); owner != "" && owner != empID {
+		return fmt.Errorf("possible duplicate record: the personal address is already on file for %s", owner)
+	}
+	recs, _ := core.ReadAll[pendingContact](a.pendingContacts.Path())
+	for _, r := range recs {
+		if r.CaseID == caseID || !strings.EqualFold(r.PersonalEmail, email) {
+			continue
+		}
+		if oc, ok := a.Case(r.CaseID); ok && oc.Status == core.CaseOpen &&
+			(factStr(oc, "correct_step") == r.Step || "rev"+factStr(oc, "revise_round") == r.Step) && factStr(oc, "pending_action") != "" {
+			return fmt.Errorf("possible duplicate record: the address is pending in %s's change", r.CaseID)
+		}
+	}
+	return nil
+}
+
+// applyRevision puts a revised draft in force: a new address on file
+// (checked again now), unused mandates revoked, the render receipted and
+// the revised terms made the case's facts. It reports whether it applied.
+func (a *App) applyRevision(c *core.Case) bool {
+	round := factStr(c, "revise_round")
+	draft, _ := c.Facts["revision_draft"].(map[string]any)
+	by := factStr(c, "revision_by")
+	if email := a.pendingEmail(c.ID, "rev"+round); email != "" {
+		if owner := a.contactOwner(email); owner != "" && owner != c.EmployeeID {
+			_ = a.emit(core.Receipt{CaseID: c.ID, StepID: "draft", Action: "case.updated", ActorType: "agent", ActorID: "kernel",
+				Data: map[string]any{"facts": map[string]any{"pending_action": "", "void_step": "", "revision_draft": ""}}})
+			a.toOwner(c.ID, "signature", fmt.Sprintf("revision %s was not applied: its signer address is now on file for %s; draft the revision again", round, owner))
+			return false
+		}
+		if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email}); err != nil {
+			return false
+		}
+	}
+	a.revokeMandates(c.ID, "the offer was revised")
+	n, _ := strconv.Atoi(round)
+	_ = a.emit(core.Receipt{CaseID: c.ID, StepID: "draft", Action: "offer.rendered", ActorType: "human", ActorID: by,
+		Data: map[string]any{"document_hash": draft["document_hash"], "template_version": draft["template_version"],
+			"template_sha256": draft["template_sha256"], "revision": n,
+			"note": "the revised document, now in force; this hash is what HR Admin approves next"}})
+	_ = a.emit(core.Receipt{CaseID: c.ID, StepID: "draft", Action: "case.updated", ActorType: "agent", ActorID: "kernel",
+		Data: map[string]any{"facts": draft}})
+	return true
 }
 
 // CorrectOfferAddress is HR Ops fixing the signer's address after a
@@ -186,8 +233,8 @@ func (a *App) CorrectOfferAddress(caseID, byUserID, email string) error {
 	if email == a.offerEmail(caseID) {
 		return fmt.Errorf("nothing changed: that is the address on file")
 	}
-	if owner := a.contactOwner(email); owner != "" && owner != c.EmployeeID {
-		return fmt.Errorf("possible duplicate record: the personal address is already on file for %s", owner)
+	if err := a.addressFree(caseID, c.EmployeeID, email); err != nil {
+		return err
 	}
 	n := 1
 	for id := range c.Steps {
@@ -258,6 +305,9 @@ func (a *App) onChangeDecided(ap *core.Approval, granted bool, by string) error 
 		if email == "" {
 			return fmt.Errorf("the requested address for %s is not on record", ap.StepID)
 		}
+		if owner := a.contactOwner(email); owner != "" && owner != c.EmployeeID {
+			return fmt.Errorf("REFUSED: the corrected address is now on file for %s", owner)
+		}
 		if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email}); err != nil {
 			return err
 		}
@@ -266,8 +316,30 @@ func (a *App) onChangeDecided(ap *core.Approval, granted bool, by string) error 
 				"note": "corrected signer address on file, granted under RSV-2"}})
 	case !granted && (isCorrect || strings.HasPrefix(ap.StepID, "void@")) && factStr(c, "pending_action") != "":
 		return a.emit(core.Receipt{CaseID: c.ID, StepID: ap.StepID, Action: "case.updated", ActorType: "human", ActorID: by,
-			Data: map[string]any{"facts": map[string]any{"pending_action": "", "correct_step": "", "void_step": ""},
+			Data: map[string]any{"facts": map[string]any{"pending_action": "", "correct_step": "", "void_step": "", "revision_draft": ""},
 				"note": "the change was rejected by HR Admin; nothing was sent"}})
+	}
+	return nil
+}
+
+// precheckChange runs before HR Admin's grant is recorded: a correction
+// whose address someone else now owns is refused and goes to the offer's
+// named owner, and nothing is granted.
+func (a *App) precheckChange(ap *core.Approval, by string) error {
+	if !strings.HasPrefix(ap.StepID, "correct@") {
+		return nil
+	}
+	c, ok := a.Case(ap.CaseID)
+	if !ok || c.Package != "offers" {
+		return nil
+	}
+	email := a.pendingEmail(c.ID, ap.StepID)
+	if owner := a.contactOwner(email); owner != "" && owner != c.EmployeeID {
+		_ = a.emit(core.Receipt{CaseID: c.ID, StepID: ap.StepID, Action: "case.updated", ActorType: "human", ActorID: by,
+			Data: map[string]any{"facts": map[string]any{"pending_action": "", "correct_step": ""},
+				"note": "the correction was refused at the grant: its address is now someone else's"}})
+		a.toOwner(c.ID, "signature", fmt.Sprintf("the address correction %s was not granted: the requested address is now on file for %s; request another", ap.StepID, owner))
+		return fmt.Errorf("REFUSED: the corrected address is now on file for %s; the correction goes back to HR Ops", owner)
 	}
 	return nil
 }
@@ -324,10 +396,13 @@ func (a *App) offerFollowUp(caseID string) {
 // round: the revised document needs a new RSV-2 mandate, and its envelope
 // gets a new intent (and so a new reference).
 func (a *App) startRevisedRound(c *core.Case) {
+	if !a.applyRevision(c) {
+		return
+	}
 	round := factStr(c, "revise_round")
 	_ = a.emit(core.Receipt{CaseID: c.ID, StepID: "approve_send", Action: "case.updated", ActorType: "agent", ActorID: "kernel",
 		Data: map[string]any{"facts": map[string]any{
-			"pending_action": "", "void_step": "", "round:approve_send": round,
+			"pending_action": "", "void_step": "", "revision_draft": "", "round:approve_send": round,
 			"superseded_envelope": factStr(c, "envelope_id"),
 			"envelope_id":         "", "envelope_ref": "", "envelope_status": "", "signer_status": "",
 		}, "note": "revision " + round + ": the earlier envelope is no longer live; the revised document goes to HR Admin"}})

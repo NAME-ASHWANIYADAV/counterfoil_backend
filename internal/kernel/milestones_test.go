@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 	"testing"
@@ -203,4 +205,100 @@ func TestC7ServerDownCatchUpThenSkip(t *testing.T) {
 	if n := len(receiptsOfAction(b, "milestone.run.completed")); n != 2 {
 		t.Fatalf("completed runs after restart = %d, want 2", n)
 	}
+}
+
+// rulesFrom writes a milestones rule file and loads it.
+func rulesFrom(t *testing.T, body string) *MilestoneRules {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "milestones.json")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := LoadMilestoneRules(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+const msRulesHead = `{"format": "counterfoil.milestones/v1", `
+
+// C4: born on 29 February. In a common year the birthday falls on the
+// day the rules name (28 February or 1 March); in a leap year, on the 29th.
+func TestC4BornOn29February(t *testing.T) {
+	leapling := []hris.Associate{person(t, "90010", "Dev Leap", "1996-02-29", "2020-06-01")}
+	ix := newMSIndex(leapling)
+	for _, tc := range []struct{ rule, day, want string }{
+		{"feb28", "2027-02-28", "[MS-90010-birthday-2027]"},
+		{"feb28", "2027-03-01", "[]"},
+		{"mar1", "2027-02-28", "[]"},
+		{"mar1", "2027-03-01", "[MS-90010-birthday-2027]"},
+		{"feb28", "2028-02-29", "[MS-90010-birthday-2028]"},
+		{"feb28", "2028-02-28", "[]"},
+	} {
+		r := rulesFrom(t, msRulesHead+`"feb29_in_common_years": "`+tc.rule+`", "events": [{"type": "birthday"}]}`)
+		if got := fmt.Sprint(eventIDs(r.eventsOn(ix, mustDay(t, tc.day)))); got != tc.want {
+			t.Fatalf("%s on %s: %s, want %s", tc.rule, tc.day, got, tc.want)
+		}
+	}
+	if _, err := LoadMilestoneRules(writeTemp(t, msRulesHead+`"feb29_in_common_years": "mar2", "events": []}`)); err == nil {
+		t.Fatal("an unknown 29 February rule loaded")
+	}
+}
+
+// C5: a rehire's service years count from the Date Of Joining by default
+// (the open question's default); the rules can count from the TBO Group
+// date instead. Milestone years are marked.
+func TestC5RehireServiceYears(t *testing.T) {
+	rehire := person(t, "90011", "Esha Rehire", "1990-01-05", "2022-12-16")
+	rehire.GroupDOJ = mustDay(t, "2016-12-16")
+	ix := newMSIndex([]hris.Associate{rehire})
+	day := mustDay(t, "2026-12-16")
+	def := rulesFrom(t, msRulesHead+`"events": [{"type": "work_anniversary", "milestone_years": [1, 3, 5, 10, 15]}]}`)
+	evs := def.eventsOn(ix, day)
+	if len(evs) != 1 || evs[0].Years != 4 || evs[0].Milestone {
+		t.Fatalf("default (DOJ): %+v, want 4 years, not a milestone year", evs)
+	}
+	grp := rulesFrom(t, msRulesHead+`"service_years_from": "group_doj", "events": [{"type": "work_anniversary", "milestone_years": [10]}]}`)
+	evs = grp.eventsOn(ix, day)
+	if len(evs) != 1 || evs[0].Years != 10 || !evs[0].Milestone {
+		t.Fatalf("group DOJ: %+v, want 10 years, a milestone year", evs)
+	}
+}
+
+// 5.2: an event rule names its offset, audience and channels; a manager
+// reminder the day before is its own milestone with its own key.
+func TestMilestoneRuleOffsetAudienceChannel(t *testing.T) {
+	r := rulesFrom(t, msRulesHead+`"events": [
+		{"type": "birthday", "audience": "employee", "channels": ["mail", "digest"]},
+		{"type": "birthday", "audience": "manager", "offset_days": -1, "channels": ["mail"]}]}`)
+	ix := newMSIndex([]hris.Associate{person(t, "90012", "Farah Day", "1990-12-17", "2020-01-01")})
+	evs := r.eventsOn(ix, mustDay(t, "2026-12-16"))
+	if fmt.Sprint(eventIDs(evs)) != "[MS-90012-birthday.manager-2026]" || evs[0].Audience != "manager" ||
+		fmt.Sprint(evs[0].Channels) != "[mail]" {
+		t.Fatalf("day before: %+v", evs)
+	}
+	evs = r.eventsOn(ix, mustDay(t, "2026-12-17"))
+	if fmt.Sprint(eventIDs(evs)) != "[MS-90012-birthday-2026]" || fmt.Sprint(evs[0].Channels) != "[mail digest]" {
+		t.Fatalf("on the day: %+v", evs)
+	}
+	for _, bad := range []string{
+		`"events": [{"type": "birthday", "audience": "everyone"}]}`,
+		`"events": [{"type": "birthday", "channels": ["fax"]}]}`,
+		`"events": [{"type": "birthday"}, {"type": "birthday"}]}`,
+		`"service_years_from": "contract", "events": []}`,
+	} {
+		if _, err := LoadMilestoneRules(writeTemp(t, msRulesHead+bad)); err == nil {
+			t.Fatalf("bad rules loaded: %s", bad)
+		}
+	}
+}
+
+func writeTemp(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "milestones.json")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

@@ -22,17 +22,38 @@ import (
 
 // MilestoneRules is rules/milestones.json.
 type MilestoneRules struct {
-	Format       string      `json:"format"`
-	RunAt        string      `json:"run_at"`         // daily scan, IST, hh:mm
-	CatchUpUntil string      `json:"catch_up_until"` // a missed scan still runs until then, IST, hh:mm
-	Events       []EventRule `json:"events"`
+	Format       string `json:"format"`
+	RunAt        string `json:"run_at"`         // daily scan, IST, hh:mm
+	CatchUpUntil string `json:"catch_up_until"` // a missed scan still runs until then, IST, hh:mm
+	// Feb29 is where a 29 February date falls in a common year (C4):
+	// "feb28" (the default) or "mar1".
+	Feb29 string `json:"feb29_in_common_years"`
+	// ServiceYearsFrom is the date service years count from (C5): "doj"
+	// (Date Of Joining, the default) or "group_doj" (TBO Group Date of
+	// Joining, the Date Of Joining when that is blank).
+	ServiceYearsFrom string      `json:"service_years_from"`
+	Events           []EventRule `json:"events"`
 
 	runAt, until int // minutes after midnight, IST
 }
 
-// EventRule is one kind of milestone.
+// EventRule is one kind of milestone: what it is, when it is sent
+// relative to the day itself, to whom, and on which channels.
 type EventRule struct {
-	Type string `json:"type"` // birthday | work_anniversary
+	Type           string   `json:"type"`                      // birthday | work_anniversary
+	OffsetDays     int      `json:"offset_days,omitempty"`     // sent this many days after the day (negative: before)
+	Audience       string   `json:"audience,omitempty"`        // employee (default) | manager (the L1 manager)
+	Channels       []string `json:"channels,omitempty"`        // mail and/or digest; default both
+	MilestoneYears []int    `json:"milestone_years,omitempty"` // service years marked as milestones (work anniversary)
+}
+
+// Key names the rule in a milestone's id: the type, with the audience
+// when it is not the employee.
+func (e EventRule) Key() string {
+	if e.Audience == "employee" {
+		return e.Type
+	}
+	return e.Type + "." + e.Audience
 }
 
 // LoadMilestoneRules reads and checks rules/milestones.json.
@@ -57,17 +78,47 @@ func LoadMilestoneRules(path string) (*MilestoneRules, error) {
 	if r.until < r.runAt {
 		return nil, fmt.Errorf("milestones %s: catch_up_until %s is before run_at %s", path, r.CatchUpUntil, r.RunAt)
 	}
+	switch r.Feb29 {
+	case "":
+		r.Feb29 = "feb28"
+	case "feb28", "mar1":
+	default:
+		return nil, fmt.Errorf("milestones %s: feb29_in_common_years %q: want feb28 or mar1", path, r.Feb29)
+	}
+	switch r.ServiceYearsFrom {
+	case "":
+		r.ServiceYearsFrom = "doj"
+	case "doj", "group_doj":
+	default:
+		return nil, fmt.Errorf("milestones %s: service_years_from %q: want doj or group_doj", path, r.ServiceYearsFrom)
+	}
 	seen := map[string]bool{}
-	for _, e := range r.Events {
+	for i := range r.Events {
+		e := &r.Events[i]
 		switch e.Type {
 		case "birthday", "work_anniversary":
 		default:
 			return nil, fmt.Errorf("milestones %s: unknown event type %q (want birthday or work_anniversary)", path, e.Type)
 		}
-		if seen[e.Type] {
-			return nil, fmt.Errorf("milestones %s: event %s is listed twice", path, e.Type)
+		switch e.Audience {
+		case "":
+			e.Audience = "employee"
+		case "employee", "manager":
+		default:
+			return nil, fmt.Errorf("milestones %s: event %s: audience %q: want employee or manager", path, e.Type, e.Audience)
 		}
-		seen[e.Type] = true
+		if len(e.Channels) == 0 {
+			e.Channels = []string{"mail", "digest"}
+		}
+		for _, ch := range e.Channels {
+			if ch != "mail" && ch != "digest" {
+				return nil, fmt.Errorf("milestones %s: event %s: channel %q: want mail or digest", path, e.Type, ch)
+			}
+		}
+		if seen[e.Key()] {
+			return nil, fmt.Errorf("milestones %s: event %s is listed twice", path, e.Key())
+		}
+		seen[e.Key()] = true
 	}
 	return &r, nil
 }
@@ -110,7 +161,7 @@ type msDay struct {
 type msIndex map[string]map[string][]hris.Associate
 
 func newMSIndex(roster []hris.Associate) msIndex {
-	ix := msIndex{"dob": {}, "doj": {}}
+	ix := msIndex{"dob": {}, "doj": {}, "group_doj": {}}
 	for _, as := range roster {
 		if as.Status != "Active" {
 			continue
@@ -123,6 +174,10 @@ func newMSIndex(roster []hris.Associate) msIndex {
 			md := as.DOJ.Format("01-02")
 			ix["doj"][md] = append(ix["doj"][md], as)
 		}
+		if g := groupDOJ(as); !g.IsZero() {
+			md := g.Format("01-02")
+			ix["group_doj"][md] = append(ix["group_doj"][md], as)
+		}
 	}
 	for _, m := range ix {
 		for md := range m {
@@ -132,46 +187,82 @@ func newMSIndex(roster []hris.Associate) msIndex {
 	return ix
 }
 
-// on lists the associates whose source date falls on day's month and day.
-func (ix msIndex) on(source string, day time.Time) []hris.Associate {
-	return ix[source][day.Format("01-02")]
+// groupDOJ is the TBO Group date of joining, or the Date Of Joining when
+// it is blank.
+func groupDOJ(as hris.Associate) time.Time {
+	if !as.GroupDOJ.IsZero() {
+		return as.GroupDOJ
+	}
+	return as.DOJ
 }
+
+// on lists the associates whose source date falls on day's month and day.
+// In a common year a 29 February date falls on the day feb29 names.
+func (ix msIndex) on(source string, day time.Time, feb29 string) []hris.Associate {
+	out := ix[source][day.Format("01-02")]
+	if leap(day.Year()) {
+		return out
+	}
+	if md := day.Format("01-02"); (feb29 == "feb28" && md == "02-28") || (feb29 == "mar1" && md == "03-01") {
+		out = append(append([]hris.Associate(nil), out...), ix[source]["02-29"]...)
+	}
+	return out
+}
+
+func leap(y int) bool { return y%4 == 0 && (y%100 != 0 || y%400 == 0) }
 
 // msEvent is one milestone due on a day.
 type msEvent struct {
-	CaseID      string // MS-<AssociateID>-<event>-<year>
+	CaseID      string // MS-<AssociateID>-<event key>-<year>
 	AssociateID string
-	Event       string
-	Year        int
-	Years       int // completed service years (work anniversary)
+	Key, Type   string
+	Audience    string
+	Channels    []string
+	Year        int       // the year of the day itself
+	Day         time.Time // the day itself (the send day less the offset)
+	Years       int       // completed service years (work anniversary)
+	Milestone   bool      // Years is one of the rule's milestone years
 }
 
 func milestoneCaseID(assocID, event string, year int) string {
 	return fmt.Sprintf("MS-%s-%s-%d", assocID, event, year)
 }
 
-// eventsOn computes the milestones that fall on day, in rule order and
-// then by associate ID.
+// eventsOn computes the milestones sent on day, in rule order and then by
+// associate ID. A rule with an offset looks at the day the offset points
+// back to.
 func (r *MilestoneRules) eventsOn(ix msIndex, day time.Time) []msEvent {
 	var out []msEvent
 	for _, rule := range r.Events {
+		on := day.AddDate(0, 0, -rule.OffsetDays)
+		ev := func(as hris.Associate) msEvent {
+			return msEvent{CaseID: milestoneCaseID(as.ID, rule.Key(), on.Year()), AssociateID: as.ID,
+				Key: rule.Key(), Type: rule.Type, Audience: rule.Audience, Channels: rule.Channels,
+				Year: on.Year(), Day: on}
+		}
 		switch rule.Type {
 		case "birthday":
-			for _, as := range ix.on("dob", day) {
-				if as.DOB.Year() >= day.Year() {
-					continue
+			for _, as := range ix.on("dob", on, r.Feb29) {
+				if as.DOB.Year() < on.Year() {
+					out = append(out, ev(as))
 				}
-				out = append(out, msEvent{CaseID: milestoneCaseID(as.ID, rule.Type, day.Year()),
-					AssociateID: as.ID, Event: rule.Type, Year: day.Year()})
 			}
 		case "work_anniversary":
-			for _, as := range ix.on("doj", day) {
-				years := day.Year() - as.DOJ.Year()
+			for _, as := range ix.on(r.ServiceYearsFrom, on, r.Feb29) {
+				from := as.DOJ
+				if r.ServiceYearsFrom == "group_doj" {
+					from = groupDOJ(as)
+				}
+				years := on.Year() - from.Year()
 				if years < 1 {
 					continue
 				}
-				out = append(out, msEvent{CaseID: milestoneCaseID(as.ID, rule.Type, day.Year()),
-					AssociateID: as.ID, Event: rule.Type, Year: day.Year(), Years: years})
+				e := ev(as)
+				e.Years = years
+				for _, y := range rule.MilestoneYears {
+					e.Milestone = e.Milestone || y == years
+				}
+				out = append(out, e)
 			}
 		}
 	}

@@ -102,7 +102,13 @@ func (a *App) resolveOfferChange(c *core.Case, item core.InDoubtItem, userID, re
 		if resolution == "retry" {
 			return fmt.Errorf("REFUSED: this change is no longer pending; request it again from the offer")
 		}
-		return resolved()
+		if err := resolved(); err != nil {
+			return err
+		}
+		if st := c.Steps[item.StepID]; st != nil && st.Status == core.StepInDoubt {
+			a.setStep(c.ID, item.StepID, core.StepSkipped, userID, true, "", "closed: the change is no longer pending")
+		}
+		return nil
 	}
 	switch resolution {
 	case "cancelled":
@@ -491,24 +497,38 @@ func (a *App) onChangeDecided(ap *core.Approval, granted bool, by string) error 
 	return nil
 }
 
-// precheckChange runs before HR Admin's grant is recorded: a correction
-// whose address someone else now owns is refused and goes to the offer's
-// named owner, and nothing is granted.
+// precheckChange runs before HR Admin's grant is recorded. A change that
+// can no longer be made is refused, nothing is granted, its approval is
+// withdrawn and the offer's named owner is told: a correction or revision
+// whose address someone else now owns, or a void of an envelope the
+// candidate has completed.
 func (a *App) precheckChange(ap *core.Approval, by string) error {
-	if !strings.HasPrefix(ap.StepID, "correct@") {
+	if !isOfferChangeStep(ap.StepID) {
 		return nil
 	}
 	c, ok := a.Case(ap.CaseID)
 	if !ok || c.Package != "offers" {
 		return nil
 	}
-	email := a.pendingEmail(c.ID, ap.StepID)
-	if owner := a.contactOwner(email); owner != "" && owner != c.EmployeeID {
-		_ = a.emit(core.Receipt{CaseID: c.ID, StepID: ap.StepID, Action: "case.updated", ActorType: "human", ActorID: by,
-			Data: map[string]any{"facts": map[string]any{"pending_action": "", "correct_step": ""},
-				"note": "the correction was refused at the grant: its address is now someone else's"}})
-		a.toOwner(c.ID, "signature", fmt.Sprintf("the address correction %s was not granted: the requested address is now on file for %s; request another", ap.StepID, owner))
-		return fmt.Errorf("REFUSED: the corrected address is now on file for %s; the correction goes back to HR Ops", owner)
+	if changeStep(c) != ap.StepID {
+		a.withdrawApproval(ap, "the change it asked for is no longer pending")
+		return fmt.Errorf("REFUSED: the change %s is no longer pending; its approval is withdrawn", ap.StepID)
+	}
+	what := factStr(c, "pending_action")
+	if strings.HasPrefix(ap.StepID, "void@") && factStr(c, "envelope_status") == "completed" {
+		a.abandonChange(c.ID, "refused at the grant: envelope "+factStr(c, "envelope_id")+" is completed")
+		return a.refuseIfCompleted(c, what, by)
+	}
+	step := ap.StepID
+	if !strings.HasPrefix(step, "correct@") {
+		step = revStep(c)
+	}
+	if email := a.pendingEmail(c.ID, step); email != "" {
+		if owner := a.contactOwner(email); owner != "" && owner != c.EmployeeID {
+			a.abandonChange(c.ID, "refused at the grant: the requested address is now on file for "+owner)
+			a.toOwner(c.ID, ap.StepID, fmt.Sprintf("the %s %s was not granted: the requested address is now on file for %s; request another", what, ap.StepID, owner))
+			return fmt.Errorf("REFUSED: the requested address is now on file for %s; the %s goes back to HR Ops", owner, what)
+		}
 	}
 	return nil
 }

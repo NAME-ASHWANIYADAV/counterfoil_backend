@@ -17,6 +17,7 @@ import (
 // Start begins the background tick.
 func (a *App) Start() {
 	a.startHRIS()
+	go a.milestoneScheduler()
 	go func() {
 		// Reconcile anything the last run left PENDING before new work.
 		a.ReconcilePending()
@@ -34,7 +35,6 @@ func (a *App) Tick() {
 	a.runTimers()
 	a.esignSweep()
 	a.flushRefusals()
-	a.milestoneTick()
 	for _, c := range a.Cases() {
 		if c.Status != core.CaseOpen {
 			continue

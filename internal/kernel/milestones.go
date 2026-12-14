@@ -375,22 +375,62 @@ func (a *App) RunMilestones(userID string) (MilestoneRun, error) {
 	return a.runMilestones(userID, "manual")
 }
 
-func (a *App) runMilestones(actor, trigger string) (MilestoneRun, error) {
+// StartMilestoneRun is RunMilestones for a person at a screen: the checks
+// answer at once, and the run itself, whose mails are paced (C9), goes on
+// in the background. A second start while one runs is refused.
+func (a *App) StartMilestoneRun(userID string) error {
+	u, ok := a.User(userID)
+	if !ok || (u.Role != "hrops" && u.Role != "hradmin") {
+		return fmt.Errorf("REFUSED: only HR Ops or HR Admin may run the milestone scan")
+	}
+	if _, err := a.msPrecheck(); err != nil {
+		return err
+	}
+	if !a.msMu.TryLock() {
+		return fmt.Errorf("REFUSED: a milestone run is already in progress; its report fills in as it goes")
+	}
+	go func() {
+		defer a.msMu.Unlock()
+		_, _ = a.runMilestonesLocked(userID, "manual")
+	}()
+	return nil
+}
+
+// msPrecheck is what refuses a run before it starts: no rules, the package
+// inactive, the day closed, or its catch-up window over.
+func (a *App) msPrecheck() (string, error) {
 	if a.milestones == nil {
-		return MilestoneRun{}, fmt.Errorf("no milestone rules (rules/milestones.json)")
+		return "", fmt.Errorf("no milestone rules (rules/milestones.json)")
 	}
 	if p, ok := a.PackageByName("milestones"); !ok || !p.Active {
-		return MilestoneRun{}, fmt.Errorf("the milestones package is not active")
+		return "", fmt.Errorf("the milestones package is not active")
 	}
-	a.msMu.Lock()
-	defer a.msMu.Unlock()
 	day, minute := a.msClock()
 	d := fdate(day)
 	if st := a.msDayState(d); st.Closed {
-		return MilestoneRun{Date: d}, fmt.Errorf("REFUSED: the milestone run for %s is closed (catch-up ended at %s IST)", d, a.milestones.CatchUpUntil)
+		return d, fmt.Errorf("REFUSED: the milestone run for %s is closed (catch-up ended at %s IST)", d, a.milestones.CatchUpUntil)
 	}
 	if minute > a.milestones.until {
-		return MilestoneRun{Date: d}, fmt.Errorf("REFUSED: the catch-up window for %s ended at %s IST", d, a.milestones.CatchUpUntil)
+		return d, fmt.Errorf("REFUSED: the catch-up window for %s ended at %s IST", d, a.milestones.CatchUpUntil)
+	}
+	return d, nil
+}
+
+func (a *App) runMilestones(actor, trigger string) (MilestoneRun, error) {
+	a.msMu.Lock()
+	defer a.msMu.Unlock()
+	return a.runMilestonesLocked(actor, trigger)
+}
+
+// runMilestonesLocked is one run. Called with a.msMu held.
+func (a *App) runMilestonesLocked(actor, trigger string) (MilestoneRun, error) {
+	if d, err := a.msPrecheck(); err != nil {
+		return MilestoneRun{Date: d}, err
+	}
+	day, _ := a.msClock()
+	d := fdate(day)
+	if trigger == "scheduled" && a.msDayState(d).Completed {
+		return MilestoneRun{Date: d}, nil // a manual run finished the day while the scheduler waited
 	}
 	roster, err := a.fetchRoster()
 	if err != nil {
@@ -637,6 +677,18 @@ func (a *App) SetMilestoneOptOut(userID, assocID, eventType string, optOut bool)
 	}
 	return a.emit(core.Receipt{Action: "milestone.optout.set", ActorType: "human", ActorID: userID,
 		Data: map[string]any{"associate_id": assocID, "event": eventType, "opt_out": optOut}})
+}
+
+// milestoneScheduler runs milestoneTick on its own loop, so a long day's
+// paced mails (C9) never hold the engine tick.
+func (a *App) milestoneScheduler() {
+	if a.milestones == nil || a.roster == nil {
+		return
+	}
+	t := time.NewTicker(15 * time.Second)
+	for range t.C {
+		a.milestoneTick()
+	}
 }
 
 // milestoneTick is the scheduler: it closes the days whose window has

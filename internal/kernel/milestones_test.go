@@ -172,13 +172,13 @@ func TestMilestoneIndexByMonthDay(t *testing.T) {
 // 5.1: the scan runs once a day at 09:00 IST, not before, and not twice.
 func TestMilestoneScanAtNineOnce(t *testing.T) {
 	e := newMilestoneApp(t, newFakeRoster(person(t, "90001", "Asha One", "1990-12-16", "2020-03-01")), "2026-12-16", "08:59")
-	e.a.Tick()
+	e.a.milestoneTick()
 	if n := len(receiptsOfAction(e.a, "milestone.run.started")); n != 0 {
 		t.Fatalf("runs before 09:00 = %d", n)
 	}
 	e.clock.set(t, "2026-12-16", "09:00")
-	e.a.Tick()
-	e.a.Tick()
+	e.a.milestoneTick()
+	e.a.milestoneTick()
 	if n := len(receiptsOfAction(e.a, "milestone.run.completed")); n != 1 {
 		t.Fatalf("completed runs = %d, want 1", n)
 	}
@@ -193,13 +193,13 @@ func TestC7ServerDownCatchUpThenSkip(t *testing.T) {
 		person(t, "90002", "Bala Two", "1990-12-17", "2020-03-01"),
 	)
 	e := newMilestoneApp(t, roster, "2026-12-16", "22:30") // down from 09:00 to 22:30
-	e.a.Tick()
+	e.a.milestoneTick()
 	if n := len(receiptsOfAction(e.a, "milestone.run.completed")); n != 1 {
 		t.Fatalf("catch-up runs = %d, want 1", n)
 	}
 	// 17 Dec: down all day. 18 Dec, 08:00: the 17th is closed, skipped.
 	e.clock.set(t, "2026-12-18", "08:00")
-	e.a.Tick()
+	e.a.milestoneTick()
 	closed := receiptsOfAction(e.a, "milestone.day.closed")
 	if len(closed) != 1 || str(closed[0].Data, "date") != "2026-12-17" {
 		t.Fatalf("closed days = %+v, want 2026-12-17", closed)
@@ -214,7 +214,7 @@ func TestC7ServerDownCatchUpThenSkip(t *testing.T) {
 	_ = e.a.Close()
 	b := newFakeApp(t, e.a.adapters, e.dir)
 	b.cfg.Now, b.roster = e.clock.Now, roster
-	b.Tick()
+	b.milestoneTick()
 	if n := len(receiptsOfAction(b, "milestone.day.closed")); n != 1 {
 		t.Fatalf("closed after restart = %d, want 1", n)
 	}
@@ -655,7 +655,7 @@ func TestC1RunTwiceSendsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.a.Tick() // the scheduler, after the manual run
+	e.a.milestoneTick() // the scheduler, after the manual run
 	second, err := e.a.RunMilestones("dev")
 	if err != nil {
 		t.Fatal(err)
@@ -751,5 +751,55 @@ func TestMilestoneReportListsSkipped(t *testing.T) {
 		if strings.Contains(string(b), "1990") || strings.Contains(string(b), ok.WorkEmail) {
 			t.Fatalf("receipt %d (%s) carries a birth year or an address: %s", r.Seq, r.Action, b)
 		}
+	}
+}
+
+// C9: pacing a long day's mails holds neither the engine tick (every other
+// journey's timers and reconcilers) nor the person who pressed "run": the
+// manual run starts in the background, a second press while it runs is
+// refused, and the paced mails all go out once.
+func TestC9PacedRunOffTheTickAndTheRequest(t *testing.T) {
+	var ps []hris.Associate
+	for i := 0; i < 3; i++ {
+		ps = append(ps, person(t, fmt.Sprintf("9014%d", i), fmt.Sprintf("Paced %c", 'A'+i), "1990-12-16", ""))
+	}
+	e := newMilestoneApp(t, newFakeRoster(ps...), "2026-12-16", "09:30").withMailboxes(t)
+	gate := make(chan struct{})
+	e.a.cfg.Sleep = func(time.Duration) { <-gate }
+	returned := func(f func()) bool {
+		done := make(chan struct{})
+		go func() { f(); close(done) }()
+		select {
+		case <-done:
+			return true
+		case <-time.After(3 * time.Second):
+			return false
+		}
+	}
+	if !returned(e.a.Tick) {
+		close(gate)
+		t.Fatal("the engine tick waited on the paced milestone mails")
+	}
+	var startErr error
+	if !returned(func() { startErr = e.a.StartMilestoneRun("dev") }) {
+		close(gate)
+		t.Fatal("the manual run held its caller while mails were paced")
+	}
+	if startErr != nil {
+		close(gate)
+		t.Fatal(startErr)
+	}
+	if err := e.a.StartMilestoneRun("dev"); err == nil || !strings.Contains(err.Error(), "in progress") {
+		close(gate)
+		t.Fatalf("second start while running = %v, want refused (in progress)", err)
+	}
+	if err := e.a.StartMilestoneRun("aud"); err == nil {
+		close(gate)
+		t.Fatal("the auditor started a milestone run")
+	}
+	close(gate)
+	waitFor(t, "the run completed", func() bool { return len(receiptsOfAction(e.a, "milestone.run.completed")) == 1 })
+	if n := len(mockRecords(t, e.srv, "mail/messages", "")); n != 3 {
+		t.Fatalf("mails = %d, want 3", n)
 	}
 }

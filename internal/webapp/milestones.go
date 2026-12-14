@@ -3,7 +3,6 @@ package webapp
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
 
 	"counterfoil/internal/kernel"
 )
@@ -15,8 +14,6 @@ import (
 func wantsJSON(r *http.Request) bool {
 	return r.URL.Query().Get("format") == "json" || r.Header.Get("Accept") == "application/json"
 }
-
-func itoa(n int) string { return strconv.Itoa(n) }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -51,20 +48,21 @@ func (s *Server) milestonesRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	run, err := s.app.RunMilestones(u.ID)
+	// The run paces its mails (C9), so it goes on in the background; the
+	// page's report fills in as it does.
+	err := s.app.StartMilestoneRun(u.ID)
 	if wantsJSON(r) {
 		if err != nil {
-			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "run": run})
+			writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, run)
+		writeJSON(w, http.StatusAccepted, map[string]any{"started": s.app.Today()})
 		return
 	}
 	if err != nil {
 		s.setFlash(r, err.Error())
 	} else {
-		s.setFlash(r, "milestone run for "+run.Date+": "+itoa(len(run.Sent))+" sent, "+itoa(len(run.Already))+" already handled, "+
-			itoa(len(run.Skipped))+" skipped, "+itoa(len(run.Deferred))+" deferred")
+		s.setFlash(r, "milestone run for "+s.app.Today()+" started; reload this page for what was sent, skipped and why")
 	}
 	http.Redirect(w, r, "/milestones", http.StatusSeeOther)
 }

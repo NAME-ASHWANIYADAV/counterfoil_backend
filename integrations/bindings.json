@@ -6,6 +6,7 @@
     "cards": "standin",
     "payroll": "standin",
     "mail": "standin",
-    "canary": "standin"
+    "canary": "standin",
+    "esign": "esign_standin"
   }
 }

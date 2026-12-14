@@ -64,6 +64,12 @@ func TestContractAndBindingsLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBindings: %v", err)
 	}
+	// The esign family has its own stand-in adapter (internal/adapters/esign);
+	// every other family is bound to this one.
+	if b.Families["esign"] != "esign_standin" {
+		t.Fatalf("family esign bound to %q, want esign_standin", b.Families["esign"])
+	}
+	delete(b.Families, "esign")
 	reg := adapters.NewRegistry(b)
 	if err := reg.Register(New("http://127.0.0.1:1", c, nil)); err != nil {
 		t.Fatal(err)

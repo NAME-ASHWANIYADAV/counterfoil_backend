@@ -1,0 +1,38 @@
+{
+  "format": "counterfoil.adapter/v1",
+  "adapter": "esign_standin",
+  "system": "E-signature stand-in (shape of DocuSign's public eSignature REST API v2.1; not DocuSign)",
+  "mode": "standin",
+  "auth": "none",
+  "env": [],
+  "read_fields": ["envelopeId", "status", "statusChangedDateTime", "voidedReason", "customFields", "recipients"],
+  "actions": {
+    "esign.envelope.create": {
+      "identity_fields": ["offer_ref", "document_hash"],
+      "write_fields": ["employee_id", "offer_ref", "signer_name", "signer_email", "document_hash", "template_version", "subject"],
+      "idempotency": "search_before_create",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"custom_field": "cfoil_ref"}
+    },
+    "esign.envelope.void": {
+      "identity_fields": ["envelope_id"],
+      "write_fields": ["employee_id", "offer_ref", "envelope_id", "reason"],
+      "idempotency": "convergent",
+      "read_back": "by_id",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {}
+    },
+    "esign.envelope.correct": {
+      "identity_fields": ["envelope_id", "signer_email"],
+      "write_fields": ["employee_id", "offer_ref", "envelope_id", "signer_name", "signer_email"],
+      "idempotency": "convergent",
+      "read_back": "by_id",
+      "evidence": "observed",
+      "lag_seconds": 0,
+      "params": {}
+    }
+  }
+}

@@ -160,3 +160,12 @@ func (i *Injector) List(ctx context.Context, action, ref string) ([]adapters.Rec
 	}
 	return l.List(ctx, action, ref)
 }
+
+// Get passes through to the wrapped adapter when it can read by id.
+func (i *Injector) Get(ctx context.Context, action, id string) (adapters.Record, error) {
+	g, ok := i.inner.(adapters.Getter)
+	if !ok {
+		return nil, fmt.Errorf("adapter %s cannot read records by id", i.inner.Name())
+	}
+	return g.Get(ctx, action, id)
+}

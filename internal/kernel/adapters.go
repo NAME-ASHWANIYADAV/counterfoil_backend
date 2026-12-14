@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"counterfoil/internal/adapters"
+	"counterfoil/internal/adapters/esign"
 	"counterfoil/internal/adapters/fault"
 	"counterfoil/internal/adapters/standin"
 )
@@ -48,6 +49,12 @@ func buildRegistry(cfg Config) (*adapters.Registry, map[string]*fault.Injector, 
 		switch c.Adapter {
 		case "standin":
 			ad = standin.New(cfg.MocksURL, c, &http.Client{Timeout: cfg.DispatchTimeout})
+		case "esign_standin":
+			// The e-signature stand-in in the mock server; documents are
+			// read from the kernel's store by the hash HR Admin approved.
+			docs := DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
+			ad = esign.New(strings.TrimRight(cfg.MocksURL, "/")+"/esign/restapi", "standin-account", c,
+				&http.Client{Timeout: cfg.DispatchTimeout}, docs.Get)
 		default:
 			return nil, nil, fmt.Errorf("contract %s: no adapter implementation for %q", p, c.Adapter)
 		}

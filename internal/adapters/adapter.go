@@ -63,3 +63,9 @@ type Health struct {
 type Lister interface {
 	List(ctx context.Context, action, ref string) ([]Record, error)
 }
+
+// Getter is an optional capability: read one record by the target's own
+// id (an e-signature envelope's status, for example).
+type Getter interface {
+	Get(ctx context.Context, action, id string) (Record, error)
+}

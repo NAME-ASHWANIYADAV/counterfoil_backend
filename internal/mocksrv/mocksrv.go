@@ -39,6 +39,10 @@ type Server struct {
 	dir      string
 	services map[string]*Service
 	mux      *http.ServeMux
+
+	es            *esignState // the e-signature stand-in (esign.go)
+	connectURL    string      // where Connect webhooks go; empty sends none
+	connectSecret string      // the Connect HMAC key
 }
 
 func New(dataDir string, employeesPath string) (*Server, error) {
@@ -55,6 +59,7 @@ func New(dataDir string, employeesPath string) (*Server, error) {
 			return nil, err
 		}
 	}
+	s.loadESign()
 	s.routes()
 	return s, nil
 }
@@ -164,6 +169,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /cards/revoke", s.setStatus("cards", "card_id", "revoked", nil))
 
 	s.sheetRoutes()
+	s.esignRoutes()
 
 	// Reads: the other team's own records.
 	for _, svc := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail"} {

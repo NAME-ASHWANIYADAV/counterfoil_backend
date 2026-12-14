@@ -139,7 +139,7 @@ func TestCheckRefusesUnboundAction(t *testing.T) {
 // The shipped packages resolve every external action under the Phase 1 bindings.
 func TestShippedPackagesAreBound(t *testing.T) {
 	resolve := phase1Resolver(t)
-	for _, name := range []string{"exits", "onboarding"} {
+	for _, name := range []string{"exits", "onboarding", "offers"} {
 		m, err := LoadManifest("../../extensions/" + name)
 		if err != nil {
 			t.Fatal(err)

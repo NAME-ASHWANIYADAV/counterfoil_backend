@@ -108,7 +108,7 @@
    "auto": true,
    "optional": true,
    "requires": "account",
-   "depends_on": ["account"],
+   "depends_on": ["account", "day1_check"],
    "effect": {
     "action": "directory.account.enable",
     "target": "directory",

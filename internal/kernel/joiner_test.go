@@ -214,6 +214,8 @@ func TestContractTypeEligibility(t *testing.T) {
 	if n := len(mockRecords(t, srv, "itsm/tickets", "")); n != 0 {
 		t.Fatalf("tickets for ineligible joiners: %d", n)
 	}
+	// The enable waits for the readiness check (DOJ-1) before it is judged.
+	setToday(t, a, "2026-12-15")
 	for _, s := range []string{"it_ticket", "account", "enable"} {
 		if st := stepStatus(a, tp.ID, s); st != core.StepSkipped {
 			t.Fatalf("third party %s = %s, want skipped", s, st)

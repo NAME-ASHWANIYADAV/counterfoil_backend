@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -89,6 +90,16 @@ func (a *App) applyJoinerEvent(ev joinerEvent) bool {
 			ManagerID: as.L1ManagerID, Location: as.Location, DOJ: doj,
 			Band: as.Band, L1Unit: as.L1Unit, ContractType: as.ContractType, Source: "hris", HRISKey: ev.Key,
 		})
+		if errors.Is(err, ErrJoinerRefused) {
+			it := core.InDoubtItem{
+				ID: fmt.Sprintf("ID-%04d", a.next("indoubt")), CaseID: ev.CaseID, OwnerRole: "hrops", Open: true,
+				Created: time.Now().UTC(), Reason: "joiner case not opened: " + err.Error(),
+			}
+			_ = a.emit(core.Receipt{CaseID: ev.CaseID, Action: "indoubt.opened", ActorType: "system", ActorID: "intake",
+				Data: map[string]any{"item": it, "reason": it.Reason}})
+			a.markApplied(ev, "refused: sent to HR Ops")
+			return true
+		}
 		if err != nil {
 			log.Printf("intake: joiner %s: case not opened, will retry: %v", ev.AssociateID, err)
 			return false

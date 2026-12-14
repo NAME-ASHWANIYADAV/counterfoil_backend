@@ -113,8 +113,15 @@ func (jr *JoinerRules) EligibilityFor(contractType string) (Eligibility, bool) {
 }
 
 // UPN builds a work address from the naming rule: given.family@domain,
-// letters and digits only. A personal address is never used (S11).
+// letters and digits only. A personal address is never used (S11). It does
+// not check that the address is free: see App.assignUPN.
 func (jr *JoinerRules) UPN(name string) string {
+	return jr.UPNLocal(name) + "@" + jr.UPNDomain
+}
+
+// UPNLocal is the local part the naming rule gives; empty when the name
+// has no usable letters.
+func (jr *JoinerRules) UPNLocal(name string) string {
 	var parts []string
 	for _, f := range strings.Fields(strings.ToLower(name)) {
 		var b strings.Builder
@@ -130,5 +137,5 @@ func (jr *JoinerRules) UPN(name string) string {
 	if len(parts) > 2 {
 		parts = []string{parts[0], parts[len(parts)-1]}
 	}
-	return strings.Join(parts, ".") + "@" + jr.UPNDomain
+	return strings.Join(parts, ".")
 }

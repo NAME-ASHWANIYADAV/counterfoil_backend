@@ -280,6 +280,13 @@ func (s *Server) setStatus(svcName, idField, status string, extra Record) http.H
 			jsonOut(w, 404, Record{"error": "no such record", idField: id})
 			return
 		}
+		// A request naming an employee may only change that employee's record.
+		if want, _ := body["employee_id"].(string); want != "" {
+			if have, _ := rec["employee_id"].(string); have != "" && have != want {
+				jsonOut(w, 409, Record{"error": "record belongs to another employee", idField: id})
+				return
+			}
+		}
 		if svc.Lie {
 			jsonOut(w, 200, Record{"id": id, "status": status})
 			return

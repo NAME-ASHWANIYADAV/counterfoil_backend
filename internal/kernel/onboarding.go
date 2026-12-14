@@ -6,6 +6,7 @@
 package kernel
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -128,13 +129,28 @@ func (a *App) OpenJoinerCase(in JoinerInput) error {
 	if _, err := parseDate(in.DOJ); err != nil {
 		return fmt.Errorf("date of joining: %w", err)
 	}
+	in.PersonalEmail = strings.ToLower(strings.TrimSpace(in.PersonalEmail))
+	if in.PersonalEmail != "" {
+		if owner := a.contactOwner(in.PersonalEmail); owner != "" && owner != in.EmployeeID {
+			return fmt.Errorf("%w: possible duplicate record: the personal address is already on file for %s", ErrJoinerRefused, owner)
+		}
+		for _, e := range a.Employees() {
+			if strings.EqualFold(e.Email, in.PersonalEmail) {
+				return fmt.Errorf("%w: possible duplicate record: %s is the work address of %s", ErrJoinerRefused, in.PersonalEmail, e.ID)
+			}
+		}
+	}
 	actorType, actorID := "system", "intake"
 	if in.ByUserID != "" {
 		actorType, actorID = "human", in.ByUserID
 	}
 	if _, known := a.Employee(in.EmployeeID); !known {
+		upn, err := a.assignUPN(in.EmployeeID, in.Name)
+		if err != nil {
+			return err
+		}
 		emp := core.Employee{
-			ID: in.EmployeeID, Name: in.Name, Email: a.joiners.UPN(in.Name), Title: in.Title,
+			ID: in.EmployeeID, Name: in.Name, Email: upn, Title: in.Title,
 			ManagerID: in.ManagerID, Location: in.Location, JoinDate: in.DOJ, MonthlyGross: in.MonthlyGross,
 		}
 		data := map[string]any{"employee": emp, "note": "joiner record opened from " + in.Source}
@@ -199,6 +215,57 @@ func (a *App) OpenJoinerCase(in JoinerInput) error {
 	a.setStep(c.ID, "intake", core.StepDone, "agent:intake", false, "", "joiner case opened from "+in.Source+" ("+who+")")
 	a.Evaluate(c.ID)
 	return nil
+}
+
+// ErrJoinerRefused marks a joiner that cannot be opened as given; a person
+// must look (it is not retried).
+var ErrJoinerRefused = errors.New("joiner refused")
+
+// assignUPN gives a joiner a work address no one else holds: the naming
+// rule's address, else the next numeric suffix (spec A8). An address held
+// by the same employee id is theirs. Addresses on file and, when it can be
+// read, the directory's own records are checked; the directory also
+// refuses an address that is taken.
+func (a *App) assignUPN(empID, name string) (string, error) {
+	local := a.joiners.UPNLocal(name)
+	if local == "" {
+		return "", fmt.Errorf("%w: the name %q gives no usable work address under the naming rule", ErrJoinerRefused, name)
+	}
+	for n := 1; n <= 99; n++ {
+		cand := local + "@" + a.joiners.UPNDomain
+		if n > 1 {
+			cand = fmt.Sprintf("%s%d@%s", local, n, a.joiners.UPNDomain)
+		}
+		if !a.upnTaken(cand, empID) {
+			return cand, nil
+		}
+	}
+	return "", fmt.Errorf("%w: no free work address for %q", ErrJoinerRefused, name)
+}
+
+func (a *App) upnTaken(upn, empID string) bool {
+	for _, e := range a.Employees() {
+		if strings.EqualFold(e.Email, upn) && e.ID != empID {
+			return true
+		}
+	}
+	if a.cfg.MocksURL == "" {
+		return false
+	}
+	rec, found, err := a.LiveDirectoryLookup(upn)
+	return err == nil && found && str(rec, "employee_id") != empID
+}
+
+// contactOwner returns the employee id holding a personal address in the
+// contacts store, or "".
+func (a *App) contactOwner(email string) string {
+	recs, _ := core.ReadAll[contactRecord](a.contacts.Path())
+	for _, r := range recs {
+		if strings.EqualFold(r.PersonalEmail, email) {
+			return r.EmployeeID
+		}
+	}
+	return ""
 }
 
 // personalEmail reads a joiner's personal address from the contacts store.

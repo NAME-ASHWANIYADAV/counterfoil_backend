@@ -26,7 +26,7 @@
       "params": {"path": "/directory/disable", "collection": "directory/users", "probe": "/directory/users/{field}", "probe_field": "email", "probe_status": "disabled"}
     },
     "directory.account.create": {
-      "identity_fields": [],
+      "identity_fields": ["employee_id"],
       "write_fields": ["employee_id","email","name","enabled"],
       "idempotency": "native_key",
       "read_back": "by_ref",
@@ -35,7 +35,7 @@
       "params": {"path": "/directory/users", "collection": "directory/users"}
     },
     "directory.account.enable": {
-      "identity_fields": [],
+      "identity_fields": ["employee_id"],
       "write_fields": ["employee_id","email"],
       "idempotency": "convergent",
       "read_back": "state_probe",

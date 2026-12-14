@@ -118,6 +118,10 @@ honestly show "no account yet" until IT provisions them.
 
 ### Journey B · an offer signed, written back, and a joiner opens (2 min)
 
+First check and activate the **onboarding** package (section 6: Meera **5529** + Dev
+**4418**). Without it the write-back still lands, but the intake event waits and
+**JOIN-&lt;id&gt;** does not open.
+
 Sign in as **Dev** (HR Ops) → *People* → **Draft an offer**; the rendered document's
 SHA-256 is what **Meera** (HR Admin) approves under RSV-2, and only then does the
 envelope go out through the `esign` binding (found by our reference before any send).

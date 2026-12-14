@@ -86,3 +86,66 @@ func TestEvidenceRanking(t *testing.T) {
 		t.Fatal("attributed satisfies observed")
 	}
 }
+
+func phase1Resolver(t *testing.T) func(string) error {
+	t.Helper()
+	resolve, err := BindingResolver("../../integrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolve
+}
+
+func floorLookup(t *testing.T) func(string) (ReservedDef, bool) {
+	t.Helper()
+	floor, err := LoadReserved("../../policy/reserved.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(action string) (ReservedDef, bool) {
+		for _, r := range floor {
+			if r.Action != "" && r.Action == action {
+				return r, true
+			}
+		}
+		return ReservedDef{}, false
+	}
+}
+
+// An effect whose action has no bound contract is refused at admission.
+func TestCheckRefusesUnboundAction(t *testing.T) {
+	m := &Manifest{Format: "counterfoil.package/v1", Name: "unbound", Version: "0",
+		Steps: []StepDef{
+			{ID: "a", N: 1, Title: "unknown", Kind: core.StepEffect, Auto: true,
+				Effect: &EffectDef{Action: "hr.unknown.thing", Target: "hr",
+					ReadBack:         ReadBack{Strategy: "attributed", Collection: "hr/things"},
+					RequiredEvidence: "attributed"}},
+		}}
+	res := CheckManifestWith(m, floorLookup(t), phase1Resolver(t))
+	found := false
+	for _, f := range res.Findings {
+		if f.Rule == "unbound-action" && f.Severity == "error" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("want an unbound-action error, got %+v", res.Findings)
+	}
+	if res.Cert != "" {
+		t.Fatal("a refused package must not get a certificate")
+	}
+}
+
+// The shipped packages resolve every external action under the Phase 1 bindings.
+func TestShippedPackagesAreBound(t *testing.T) {
+	resolve := phase1Resolver(t)
+	for _, name := range []string{"exits", "onboarding"} {
+		m, err := LoadManifest("../../extensions/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := CheckManifestWith(m, floorLookup(t), resolve); res.Errors != 0 {
+			t.Fatalf("%s: %d errors: %+v", name, res.Errors, res.Findings)
+		}
+	}
+}

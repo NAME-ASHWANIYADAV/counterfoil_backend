@@ -305,16 +305,20 @@ func checkMain(args []string) error {
 	if err != nil {
 		return err
 	}
-	res := kernel.CheckManifest(m, func(action string) (kernel.ReservedDef, bool) {
+	resolve, err := kernel.BindingResolver(filepath.Join(root, "integrations"))
+	if err != nil {
+		return err
+	}
+	res := kernel.CheckManifestWith(m, func(action string) (kernel.ReservedDef, bool) {
 		for _, r := range floor {
 			if r.Action == action && r.Action != "" {
 				return r, true
 			}
 		}
 		return kernel.ReservedDef{}, false
-	})
+	}, resolve)
 	fmt.Printf("cfoil check — package %q v%s (%d steps)\n", m.Name, m.Version, len(m.Steps))
-	fmt.Println("stages: schema + lint (crash test, Cedar and SymCC stages: design, not built)")
+	fmt.Println("stages: schema + lint + bindings (crash test, Cedar and SymCC stages: design, not built)")
 	for _, f := range res.Findings {
 		tag := "REFUSED"
 		if f.Severity == "warning" {

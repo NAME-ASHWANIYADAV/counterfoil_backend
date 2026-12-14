@@ -102,8 +102,16 @@ type CheckResult struct {
 // CheckManifest is the admission check (`cfoil check`): a package is
 // eligible for activation only when it passes. Successor to design spike
 // S2's lint stage; the generated crash test and Cedar/SymCC stages of the
-// full design are not implemented here and the result says so.
+// full design are not implemented here and the result says so. It does not
+// check bindings; see CheckManifestWith.
 func CheckManifest(m *Manifest, isReserved func(string) (ReservedDef, bool)) CheckResult {
+	return CheckManifestWith(m, isReserved, nil)
+}
+
+// CheckManifestWith is CheckManifest plus, when resolve is not nil, an
+// unbound-action error for every external effect whose action does not
+// resolve to a bound adapter contract.
+func CheckManifestWith(m *Manifest, isReserved func(string) (ReservedDef, bool), resolve func(action string) error) CheckResult {
 	res := CheckResult{Package: m.Name}
 	add := func(rule, sev, where, msg string) {
 		res.Findings = append(res.Findings, Finding{rule, sev, where, msg})
@@ -165,6 +173,11 @@ func CheckManifest(m *Manifest, isReserved func(string) (ReservedDef, bool)) Che
 				}
 				if e.RequiredEvidence == "" {
 					add("E7-evidence", "error", w, "every effect declares required_evidence")
+				}
+				if resolve != nil && e.Target != "internal" {
+					if err := resolve(e.Action); err != nil {
+						add("unbound-action", "error", w, fmt.Sprintf("action %s has no bound adapter contract: %v", e.Action, err))
+					}
 				}
 				if rdef, ok := isReserved(e.Action); ok {
 					dep := s.Kind == core.StepApproval && s.Reserved == rdef.ID
@@ -273,7 +286,8 @@ func (a *App) RunCheck(name, by string) (CheckResult, error) {
 	if !ok {
 		return CheckResult{}, fmt.Errorf("unknown package %s", name)
 	}
-	res := CheckManifest(&p.Manifest, func(action string) (ReservedDef, bool) { return a.Reserved(action) })
+	res := CheckManifestWith(&p.Manifest, func(action string) (ReservedDef, bool) { return a.Reserved(action) },
+		registryResolver(a.adapters))
 	err := a.emit(core.Receipt{
 		Action: "package.checked", ActorType: "human", ActorID: by,
 		Data: map[string]any{"package": name, "errors": res.Errors, "warnings": res.Warnings,
@@ -293,7 +307,8 @@ func (a *App) Activate(name string, proposer, confirmer string) error {
 	if p.Active {
 		return fmt.Errorf("%s is already active", name)
 	}
-	res := CheckManifest(&p.Manifest, func(action string) (ReservedDef, bool) { return a.Reserved(action) })
+	res := CheckManifestWith(&p.Manifest, func(action string) (ReservedDef, bool) { return a.Reserved(action) },
+		registryResolver(a.adapters))
 	if res.Errors > 0 {
 		return fmt.Errorf("REFUSED: %s has %d admission errors; nothing is loaded", name, res.Errors)
 	}

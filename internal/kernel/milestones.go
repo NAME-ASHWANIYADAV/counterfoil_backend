@@ -315,18 +315,26 @@ func eventIDs(evs []msEvent) []string {
 // MilestoneRun is what one run did. It carries milestone ids and reasons,
 // never a date of birth or an age.
 type MilestoneRun struct {
-	Date     string          `json:"date"`
-	Due      []string        `json:"due"`      // MS ids due on the day
-	Already  []string        `json:"already"`  // handled by an earlier run
-	Eligible []string        `json:"eligible"` // passed the send-time checks
-	Skipped  []MilestoneSkip `json:"skipped"`
-	Deferred []string        `json:"deferred"` // could not be checked now; the next run tries again
-	Versions map[string]int  `json:"template_versions"`
-	Sent     []string        `json:"sent"`     // mail cases whose greeting was read back
-	InDoubt  []string        `json:"in_doubt"` // mail cases whose outcome a person must establish
-	Digest   string          `json:"digest"`   // the day's digest case, when there is one
+	Date     string           `json:"date"`
+	Due      []string         `json:"due"`      // MS ids due on the day
+	Already  []string         `json:"already"`  // handled by an earlier run
+	Eligible []string         `json:"eligible"` // passed the send-time checks
+	Skipped  []MilestoneSkip  `json:"skipped"`
+	Deferred []string         `json:"deferred"` // could not be checked now; the next run tries again
+	Versions map[string]int   `json:"template_versions"`
+	Sent     []string         `json:"sent"`     // mail cases whose greeting was read back
+	InDoubt  []string         `json:"in_doubt"` // mail cases whose outcome a person must establish
+	Digest   string           `json:"digest"`   // the day's digest case, when there is one
+	Reported []MilestoneIssue `json:"reported"` // data that cannot give a milestone (C6)
 
 	mails int // mails sent this run (pacing)
+}
+
+// MilestoneIssue is a record that cannot give a milestone: the associate
+// ID and the problem, never the value.
+type MilestoneIssue struct {
+	AssociateID string `json:"associate_id"`
+	Problem     string `json:"problem"`
 }
 
 // MilestoneSkip is one milestone not sent, and why.
@@ -397,6 +405,7 @@ func (a *App) runMilestones(actor, trigger string) (MilestoneRun, error) {
 		Data: map[string]any{"date": d, "trigger": trigger, "roster": len(roster), "template_versions": run.Versions}}); err != nil {
 		return run, err
 	}
+	run.Reported = a.milestones.missingDates(roster)
 	evs := a.dueOn(ix, day)
 	run.Due = eventIDs(evs)
 	for _, g := range a.groupEvents(evs, &run) {
@@ -409,13 +418,37 @@ func (a *App) runMilestones(actor, trigger string) (MilestoneRun, error) {
 	a.postDigest(day, names, &run)
 	done := map[string]any{"date": d, "due": len(run.Due), "already": len(run.Already),
 		"eligible": len(run.Eligible), "sent": run.Sent, "in_doubt": run.InDoubt, "digest": run.Digest,
-		"skipped": len(run.Skipped), "deferred": run.Deferred}
+		"skipped": len(run.Skipped), "deferred": run.Deferred, "reported": run.Reported}
 	action := "milestone.run.completed"
 	if len(run.Deferred) > 0 {
 		action = "milestone.run.deferred"
 	}
 	err = a.emit(core.Receipt{Action: action, ActorType: actorType(actor), ActorID: actorID(actor), Data: done})
 	return run, err
+}
+
+// missingDates reports the Active people whose date for an event is
+// missing or invalid (C6): nothing is guessed, the person is skipped for
+// that event and listed by associate ID.
+func (r *MilestoneRules) missingDates(roster []hris.Associate) []MilestoneIssue {
+	types := map[string]bool{}
+	for _, e := range r.Events {
+		types[e.Type] = true
+	}
+	var out []MilestoneIssue
+	for _, as := range roster {
+		if as.Status != "Active" {
+			continue
+		}
+		if types["birthday"] && as.DOB.IsZero() {
+			out = append(out, MilestoneIssue{as.ID, "date of birth missing or invalid in the HRIS: no birthday greeting"})
+		}
+		if types["work_anniversary"] && as.DOJ.IsZero() {
+			out = append(out, MilestoneIssue{as.ID, "date of joining missing or invalid in the HRIS: no work anniversary"})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].AssociateID < out[j].AssociateID })
+	return out
 }
 
 // msGroup is the milestones one person has on a run, for one audience.

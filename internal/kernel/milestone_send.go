@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -244,4 +245,75 @@ func (a *App) postDigest(day time.Time, names map[string]string, run *MilestoneR
 	}
 	a.Evaluate(id)
 	run.Digest = id
+}
+
+// MilestoneDay is one day's report for HR: what was sent, what was
+// skipped and why, and what the data could not give. It carries milestone
+// ids and reasons, never a date of birth, an age or an address.
+type MilestoneDay struct {
+	Date     string           `json:"date"`
+	Runs     int              `json:"runs"`
+	Done     bool             `json:"completed"`
+	Closed   bool             `json:"closed"`
+	Sent     []MilestoneCase  `json:"sent"`
+	Skipped  []MilestoneSkip  `json:"skipped"`
+	Reported []MilestoneIssue `json:"reported"`
+	Digest   string           `json:"digest,omitempty"`
+}
+
+// MilestoneCase is a mail case and where its greeting stands.
+type MilestoneCase struct {
+	CaseID   string   `json:"case_id"`
+	EventIDs []string `json:"event_ids"`
+	Status   string   `json:"status"`
+	Evidence string   `json:"evidence,omitempty"`
+}
+
+// MilestoneReport builds a day's report from the receipts and the cases.
+func (a *App) MilestoneReport(d string) MilestoneDay {
+	rep := MilestoneDay{Date: d, Sent: []MilestoneCase{}, Skipped: []MilestoneSkip{}, Reported: []MilestoneIssue{}}
+	st := a.msDayState(d)
+	rep.Done, rep.Closed = st.Completed, st.Closed
+	rs := a.Receipts(0, "")
+	for i := len(rs) - 1; i >= 0; i-- { // oldest first
+		r := rs[i]
+		if str(r.Data, "date") != d {
+			continue
+		}
+		switch r.Action {
+		case "milestone.run.started":
+			rep.Runs++
+		case "milestone.run.completed", "milestone.run.deferred":
+			if is, ok := asJSON[[]MilestoneIssue](r.Data["reported"]); ok && is != nil {
+				rep.Reported = is
+			}
+		case "milestone.skipped":
+			ids, _ := asJSON[[]string](r.Data["case_ids"])
+			for _, id := range ids {
+				rep.Skipped = append(rep.Skipped, MilestoneSkip{CaseID: id, Reason: str(r.Data, "reason")})
+			}
+		case "milestone.day.closed":
+			ids, _ := asJSON[[]string](r.Data["not_sent"])
+			for _, id := range ids {
+				rep.Skipped = append(rep.Skipped, MilestoneSkip{CaseID: id, Reason: str(r.Data, "reason")})
+			}
+		}
+	}
+	for _, c := range a.Cases() {
+		if c.Package != "milestones" || factStr(c, "send_date") != d {
+			continue
+		}
+		if factStr(c, "kind") == "digest" {
+			rep.Digest = c.ID
+			continue
+		}
+		ids, _ := asJSON[[]string](c.Facts["event_ids"])
+		mc := MilestoneCase{CaseID: c.ID, EventIDs: ids, Status: string(caseStepStatus(c, "greet"))}
+		if s := c.Steps["greet"]; s != nil {
+			mc.Evidence = s.Evidence
+		}
+		rep.Sent = append(rep.Sent, mc)
+	}
+	sort.Slice(rep.Sent, func(i, j int) bool { return rep.Sent[i].CaseID < rep.Sent[j].CaseID })
+	return rep
 }

@@ -642,3 +642,104 @@ func TestC8WeekendBirthdayMondayDigest(t *testing.T) {
 		t.Fatalf("Monday digest = %v", posts)
 	}
 }
+
+// C1: the job runs twice, and again after a restart that lost the data
+// disk. The key is person + event + year: the second run sends nothing,
+// and after the restart the mail and the digest are found by their
+// reference before any send.
+func TestC1RunTwiceSendsOnce(t *testing.T) {
+	p := person(t, "90110", "Wen Twice", "1990-12-16", "")
+	roster := newFakeRoster(p)
+	e := newMilestoneApp(t, roster, "2026-12-16", "09:30").withMailboxes(t)
+	first, err := e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.a.Tick() // the scheduler, after the manual run
+	second, err := e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Sent) != 1 || len(second.Sent) != 0 || fmt.Sprint(second.Already) != "[MS-90110-birthday-2026]" {
+		t.Fatalf("first sent %v; second sent %v, already %v", first.Sent, second.Sent, second.Already)
+	}
+	// A restart with a fresh data directory: chain and ledger gone, the
+	// mail and chat stand-ins keep their records.
+	b := newTestAppOver(t, e.srv.URL, roster, e.clock, e.sleep)
+	if err := b.Activate("milestones", "meera", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	again, err := b.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Sent) != 1 || countReceipts(b, "MS-90110-birthday-2026", "effect.found_existing") != 1 ||
+		countReceipts(b, "MS-90110-birthday-2026", "effect.dispatched") != 0 {
+		t.Fatalf("after the restart: sent %v; the mail was not found by its reference", again.Sent)
+	}
+	if n := len(mockRecords(t, e.srv, "mail/messages", "")); n != 1 {
+		t.Fatalf("mails = %d, want 1", n)
+	}
+	if n := len(mockRecords(t, e.srv, "chat/messages", "")); n != 1 {
+		t.Fatalf("digests = %d, want 1", n)
+	}
+}
+
+// newTestAppOver is a kernel with a fresh data directory over an existing
+// mock server.
+func newTestAppOver(t *testing.T, mocksURL string, roster *fakeRoster, clock *testClock, sleep func(time.Duration)) *App {
+	t.Helper()
+	a, _ := newTestApp(t, func(c *Config) {
+		c.MocksURL = mocksURL
+		c.HRISSource = roster
+		c.Now = clock.Now
+		c.Sleep = sleep
+	})
+	return a
+}
+
+// C6: a date of birth missing or invalid is not guessed: the person is
+// skipped and reported, by associate ID, in the run and in the day's
+// report; their work anniversary still goes out.
+func TestC6DOBMissingSkippedAndReported(t *testing.T) {
+	noDOB := person(t, "90120", "Xia Nodate", "", "2020-12-16")
+	noDOB2 := person(t, "90121", "Yash Nodate", "", "2019-03-03")
+	gone := person(t, "90122", "Zed Gone", "", "2018-12-16")
+	gone.Status = "Inactive"
+	e := newMilestoneApp(t, newFakeRoster(noDOB, noDOB2, gone), "2026-12-16", "09:30").withMailboxes(t)
+	run, err := e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(run.Reported) != "[{90120 date of birth missing or invalid in the HRIS: no birthday greeting} {90121 date of birth missing or invalid in the HRIS: no birthday greeting}]" {
+		t.Fatalf("reported = %v", run.Reported)
+	}
+	if fmt.Sprint(run.Sent) != "[MS-90120-work_anniversary-2026]" {
+		t.Fatalf("sent = %v", run.Sent)
+	}
+	rep := e.a.MilestoneReport("2026-12-16")
+	if len(rep.Reported) != 2 || len(rep.Sent) != 1 || rep.Sent[0].CaseID != "MS-90120-work_anniversary-2026" || rep.Digest == "" {
+		t.Fatalf("report = %+v", rep)
+	}
+}
+
+// 5.6: the skipped list names each milestone not sent and why.
+func TestMilestoneReportListsSkipped(t *testing.T) {
+	ok := person(t, "90130", "Amit Fine", "1990-12-16", "")
+	off := person(t, "90131", "Bina Off", "1990-12-16", "")
+	e := newMilestoneApp(t, newFakeRoster(ok, off), "2026-12-16", "09:30")
+	e.mailbox(t, ok.WorkEmail, true)
+	if _, err := e.a.RunMilestones("dev"); err != nil {
+		t.Fatal(err)
+	}
+	rep := e.a.MilestoneReport("2026-12-16")
+	if len(rep.Skipped) != 1 || rep.Skipped[0].CaseID != "MS-90131-birthday-2026" || !strings.Contains(rep.Skipped[0].Reason, "mailbox") {
+		t.Fatalf("skipped = %+v", rep.Skipped)
+	}
+	for _, r := range e.a.Receipts(0, "") {
+		b, _ := json.Marshal(r)
+		if strings.Contains(string(b), "1990") || strings.Contains(string(b), ok.WorkEmail) {
+			t.Fatalf("receipt %d (%s) carries a birth year or an address", r.Seq, r.Action)
+		}
+	}
+}

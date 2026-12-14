@@ -94,7 +94,7 @@ ran, step by step, and says in bold that a named person decides. Clear the lie, 
 
 ## 6 · Extending the platform, live — then RUNNING the extension
 
-Sign in as **Meera Nair** → Controls → *Service packages*. The **onboarding** package (16
+Sign in as **Meera Nair** → Controls → *Service packages*. The **onboarding** package (17
 steps) ships inactive. **Run cfoil check** → PASS with a certificate hash. Activate with
 two named people (Meera **5529** + Dev **4418**). The core did not change — a package is
 data; `git status` stays clean. To show a refusal, add `"timeout_approve_hours": 48` to
@@ -107,8 +107,13 @@ creation too.) Enter an offer — name, email, title, manager, gross, joining da
 the same kernel run the joiner journey (package v2): a default kit comes from
 `rules/joiners.json` and Dev confirms it; the laptop ticket, the account (created
 disabled) and the joining mail go out under the warrant path and come back
-**attributed**; readiness is re-checked against the step evidence; the account is
-enabled on the joining day; the case closes with its own closure statement. The new joiner now has a profile under *People* whose live panels
+**attributed**; a seat and access-card **Issue** row lands in Admin's sheet (the stand-in
+plays it at the mock server's page, *Admin sheet*) with a note to Admin, due DOJ−2 working
+days; readiness is re-checked against the step evidence; the account is enabled on the
+joining day. Fill the row's Status/Seat No/Card No in the stand-in sheet (or type "Cannot
+do") and open **Joiner readiness**: Done is read back as **observed**, Cannot do turns the
+joiner red for HR Ops, and a card number on two people is flagged. Sign in as **Sunita
+Gill** (Admin desk, **7741**) to see only her rows. The case closes with its own closure statement. The new joiner now has a profile under *People* whose live panels
 honestly show "no account yet" until IT provisions them.
 
 ## 7 · The audit room

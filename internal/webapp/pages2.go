@@ -375,3 +375,55 @@ func (s *Server) aboutPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, "about", "", "About", v)
 }
+
+// ---------------------------------------------------------------- readiness
+
+type readinessVM struct {
+	B         kernel.Readiness
+	AdminView bool // the Admin desk's view: its rows only, Name, DOJ, unit, location
+	Banner    string
+}
+
+// readinessPage is the joiner readiness board (plan 3.8). Fields are
+// filtered here, before the template (spec §6): the Admin desk sees only
+// the sheet's rows; a manager only their own team's joiners.
+func (s *Server) readinessPage(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r, "hrops", "hradmin", "auditor", "manager", "admin")
+	if !ok {
+		return
+	}
+	b := s.app.Readiness()
+	v := readinessVM{AdminView: u.Role == "admin"}
+	switch {
+	case b.SheetErr != "":
+		v.Banner = b.SheetErr + " — requests wait as PENDING; nothing is lost."
+	case b.Health.Mode != "" && !b.Health.OK:
+		v.Banner = "the adapter bound to the Admin sheet is not healthy: " + b.Health.Detail
+	}
+	switch u.Role {
+	case "admin":
+		strip := func(rs []kernel.SheetRow) []kernel.SheetRow {
+			out := make([]kernel.SheetRow, len(rs))
+			for i, x := range rs {
+				out[i] = kernel.SheetRow{RowID: x.RowID, Name: x.Name, Date: x.Date, Location: x.Location, Unit: x.Unit,
+					Request: x.Request, Status: x.Status, SeatNo: x.SeatNo, CardNo: x.CardNo, AdminNote: x.AdminNote,
+					Due: x.Due, Overdue: x.Overdue}
+			}
+			return out
+		}
+		v.B = kernel.Readiness{Today: b.Today, Open: strip(b.Open), CannotDo: strip(b.CannotDo)}
+		for _, cl := range b.Clashes {
+			v.B.Clashes = append(v.B.Clashes, kernel.CardClash{CardNo: cl.CardNo, Holders: cl.Holders})
+		}
+	case "manager":
+		v.B = kernel.Readiness{Today: b.Today}
+		for _, row := range b.Rows {
+			if e, ok := s.app.Employee(row.EmployeeID); ok && canSeeEmployee(u, e) {
+				v.B.Rows = append(v.B.Rows, row)
+			}
+		}
+	default:
+		v.B = b
+	}
+	s.render(w, r, "readiness", "readiness", "Joiner readiness", v)
+}

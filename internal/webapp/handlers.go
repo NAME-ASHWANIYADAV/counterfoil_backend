@@ -67,6 +67,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /people", s.peoplePage)
 	m.HandleFunc("GET /people/{id}", s.personPage)
 	m.HandleFunc("GET /clocks", s.clocksPage)
+	m.HandleFunc("GET /readiness", s.readinessPage)
 	m.HandleFunc("GET /settlement/{id}", s.settlementPage)
 	m.HandleFunc("GET /doctrine", s.doctrinePage)
 

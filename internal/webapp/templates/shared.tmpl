@@ -30,6 +30,9 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
       <a href="/people" {{if eq .Active "people"}}class="on"{{end}}><span class="dot"></span>People</a>
       <a href="/clocks" {{if eq .Active "clocks"}}class="on"{{end}}><span class="dot"></span>Clocks</a>
     {{end}}
+    {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "auditor") (eq .User.Role "manager") (eq .User.Role "admin")}}
+      <a href="/readiness" {{if eq .Active "readiness"}}class="on"{{end}}><span class="dot"></span>Joiner readiness</a>
+    {{end}}
     {{if or (eq .User.Role "hrops") (eq .User.Role "payroll") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
       <a href="/indoubt" {{if eq .Active "indoubt"}}class="on"{{end}}><span class="dot"></span>In doubt</a>
     {{end}}

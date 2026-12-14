@@ -1,0 +1,71 @@
+{{define "readiness"}}{{template "head" .}}
+<div class="topbar"><h1>Joiner readiness</h1>
+  <span class="crumb">{{if .Data.AdminView}}your seat and access-card rows — Counterfoil reads the sheet; it never writes your columns{{else}}each joiner's steps, as each system's own record shows them; the board fixes nothing{{end}}</span></div>
+<main id="main" data-live="1">{{template "readiness-main" .}}</main>
+{{template "foot" .}}{{end}}
+
+{{define "readiness-main"}}
+{{$d := .Data}}{{$b := $d.B}}
+<div class="stack">
+  {{if $d.Banner}}<div class="card tight" style="border-color:var(--orange-deep)"><div class="hd"><h2>Admin sheet</h2><span class="note">{{$d.Banner}}</span></div></div>{{end}}
+  {{if not $d.AdminView}}
+  <div class="card tight">
+    <div class="hd"><h2>Joiners</h2><span class="note">{{len $b.Rows}} open · today {{fdisplay $b.Today}}</span></div>
+    <table class="t">
+      <tr><th style="width:120px">Case</th><th>Joiner</th><th style="width:100px">DOJ</th><th>Steps</th><th style="width:150px">Seat · card</th><th style="width:220px">Attention</th></tr>
+      {{range $b.Rows}}
+      <tr>
+        <td><a href="/cases/{{.CaseID}}">{{.CaseID}}</a></td>
+        <td><b>{{.Name}}</b><div class="note">{{.Unit}} · {{.Location}}{{if .Late}} · late joiner{{end}}{{if .Urgent}} · urgent{{end}}</div></td>
+        <td>{{fdisplay .DOJ}}</td>
+        <td>{{range .Steps}}<span class="pill p-{{.Status}}" title="{{.Title}}">{{.ID}}{{if .Evidence}} · {{.Evidence}}{{end}}</span> {{end}}</td>
+        <td>{{if .CardNo}}seat {{.SeatNo}} · card {{.CardNo}}{{else}}<span class="note">{{if .SeatCard}}{{.SeatCard}}{{else}}waiting{{end}}{{if .SeatDue}} · due {{fdisplay .SeatDue}}{{end}}</span>{{end}}</td>
+        <td>{{if .Red}}<span class="pill p-in_doubt">red</span>{{end}}{{range .Why}}<div class="note">{{.}}</div>{{end}}</td>
+      </tr>
+      {{else}}<tr><td colspan="6" class="empty">No open joiner case.</td></tr>{{end}}
+    </table>
+  </div>
+  {{end}}
+
+  <div class="card tight">
+    <div class="hd"><h2>Admin's open rows</h2><span class="note">{{len $b.Open}} not yet Done</span></div>
+    <table class="t">
+      <tr><th>Name</th><th style="width:100px">DOJ</th><th>Unit</th><th>Location</th><th style="width:100px">Request</th><th style="width:110px">Status</th><th style="width:120px">Due</th></tr>
+      {{range $b.Open}}
+      <tr><td><b>{{.Name}}</b></td><td>{{fdisplay .Date}}</td><td>{{.Unit}}</td><td>{{.Location}}</td><td>{{.Request}}</td>
+        <td>{{if .Status}}{{.Status}}{{else}}<span class="note">empty</span>{{end}}</td>
+        <td>{{fdisplay .Due}}{{if .Overdue}} <span class="pill p-in_doubt">overdue</span>{{end}}</td></tr>
+      {{else}}<tr><td colspan="7" class="empty">No open row.</td></tr>{{end}}
+    </table>
+  </div>
+
+  <div class="card tight">
+    <div class="hd"><h2>Cannot do</h2><span class="note">each goes to HR Ops with Admin's note</span></div>
+    <table class="t">
+      <tr><th>Name</th><th style="width:100px">DOJ</th><th>Unit</th><th>Location</th><th>Admin's note</th></tr>
+      {{range $b.CannotDo}}
+      <tr><td><b>{{.Name}}</b></td><td>{{fdisplay .Date}}</td><td>{{.Unit}}</td><td>{{.Location}}</td><td>{{.AdminNote}}</td></tr>
+      {{else}}<tr><td colspan="5" class="empty">None.</td></tr>{{end}}
+    </table>
+  </div>
+
+  <div class="card tight">
+    <div class="hd"><h2>Card numbers on two people</h2><span class="note">flagged, never fixed automatically</span></div>
+    <table class="t">
+      <tr><th style="width:140px">Card</th><th>Held by</th></tr>
+      {{range $b.Clashes}}<tr><td><b>{{.CardNo}}</b></td><td>{{range .Holders}}<div>{{.}}</div>{{end}}</td></tr>
+      {{else}}<tr><td colspan="2" class="empty">No clash.</td></tr>{{end}}
+    </table>
+  </div>
+
+  {{if not $d.AdminView}}{{if $b.Unknown}}
+  <div class="card tight">
+    <div class="hd"><h2>Rows with a Ref Counterfoil never issued</h2><span class="note">listed and otherwise ignored</span></div>
+    <table class="t">
+      <tr><th style="width:100px">Row</th><th style="width:160px">Ref</th><th>Name</th></tr>
+      {{range $b.Unknown}}<tr><td>{{.RowID}}</td><td class="mono">{{.Ref}}</td><td>{{.Name}}</td></tr>{{end}}
+    </table>
+  </div>
+  {{end}}{{end}}
+</div>
+{{end}}

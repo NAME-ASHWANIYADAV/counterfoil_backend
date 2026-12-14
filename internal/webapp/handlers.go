@@ -44,6 +44,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /indoubt", s.indoubtPage)
 	m.HandleFunc("POST /indoubt/{id}/resolve", s.indoubtResolve)
 	m.HandleFunc("POST /indoubt/{id}/draft", s.indoubtDraft)
+	m.HandleFunc("POST /indoubt/release-held", s.releaseHeld)
 
 	m.HandleFunc("GET /dashboard", s.dashboardPage)
 
@@ -794,11 +795,13 @@ func (s *Server) indoubtPage(w http.ResponseWriter, r *http.Request) {
 		HasAI   bool
 		AIModel string
 		Oldest  string
+		Held    int
 	}
 	v := vm{Drafts: map[string]*inDoubtDraft{}}
 	if ai := s.app.Router().AI(); ai != nil {
 		v.HasAI, v.AIModel = true, ai.Model()
 	}
+	v.Held = len(s.app.HeldEvents())
 	var oldest time.Time
 	for _, it := range s.app.InDoubt(false) {
 		if it.Open {
@@ -821,6 +824,22 @@ func (s *Server) indoubtPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, r, "indoubt", "indoubt", "In doubt", v)
+}
+
+// releaseHeld lets HR Ops or HR admin release the events the circuit
+// breaker is holding. The release is receipted under the person's name.
+func (s *Server) releaseHeld(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r, "hrops", "hradmin")
+	if !ok {
+		return
+	}
+	n := len(s.app.HeldEvents())
+	if err := s.app.ReleaseHeld(u.ID); err != nil {
+		s.setFlash(r, "Release failed; the events stay on hold: "+err.Error())
+	} else {
+		s.setFlash(r, fmt.Sprintf("Released %d held HRIS events; the release is receipted under your name.", n))
+	}
+	http.Redirect(w, r, "/indoubt", http.StatusSeeOther)
 }
 
 // indoubtDraft runs the investigation agent for one item and stores the

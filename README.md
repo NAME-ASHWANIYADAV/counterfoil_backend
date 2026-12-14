@@ -190,7 +190,8 @@ POSH/grievance text is routed only, sealed, and never reaches a model or the rec
   `/_standin/quality` exist only in the stand-in). `cfoil serve` polls its delta feed
   (every 5 minutes; 30 seconds under `demo`); each change becomes an event with a stable
   key, so a re-delivered change is not ingested twice. A burst of more than 25 events is
-  held for a person to release. The poller's cursor follows the server's `updated_at`
+  held; HR Ops or HR admin releases it from the In doubt page, and the release is receipted
+  under their name. The poller's cursor follows the server's `updated_at`
   and does not move when a poll fails.
 - **Demo clock.** `CFOIL_DEMO_DATE` (yyyy-mm-dd) sets "today" for the rules; otherwise
   it is today in IST.

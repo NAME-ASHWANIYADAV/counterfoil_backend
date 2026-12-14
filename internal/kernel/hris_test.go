@@ -62,7 +62,7 @@ func TestSeenKeysSurviveRestart(t *testing.T) {
 
 func TestHeldEventsReleased(t *testing.T) {
 	a := newFakeApp(t, fakeRegistry(t, adaptertest.New("fake", "itsm.ticket.create"), "itsm"), t.TempDir())
-	if err := a.holdEvents([]intake.Event{hrisEvent()}); err != nil {
+	if err := a.HoldEvents([]intake.Event{hrisEvent()}); err != nil {
 		t.Fatal(err)
 	}
 	if h := a.HeldEvents(); len(h) != 1 {

@@ -54,10 +54,10 @@ func (a *App) SeenHRISKey(key string) bool {
 	return a.hrisSeen[key]
 }
 
-// holdEvents parks a batch tripped by the circuit breaker until a human
+// HoldEvents parks a batch tripped by the circuit breaker until a human
 // releases it. The hold is in memory: after a restart the poller starts
 // from an empty snapshot and finds the unreceipted events again.
-func (a *App) holdEvents(evs []intake.Event) error {
+func (a *App) HoldEvents(evs []intake.Event) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	have := map[string]bool{}
@@ -100,7 +100,7 @@ func (a *App) ReleaseHeld(by string) error {
 	}
 	for i, e := range held {
 		if err := a.IngestEvent(e); err != nil {
-			_ = a.holdEvents(held[i:])
+			_ = a.HoldEvents(held[i:])
 			return err
 		}
 	}
@@ -133,7 +133,7 @@ func (a *App) startHRIS() {
 	p := &intake.Poller{
 		Source: hris.NewClient(a.cfg.HRISURL, a.cfg.HRISKey, nil),
 		Emit:   a.IngestEvent,
-		Hold:   a.holdEvents,
+		Hold:   a.HoldEvents,
 		Seen:   a.SeenHRISKey,
 	}
 	a.mu.Lock()

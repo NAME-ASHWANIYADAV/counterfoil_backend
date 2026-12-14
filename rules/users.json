@@ -5,5 +5,6 @@
   {"id": "dev",    "name": "Dev Patel",    "role": "hrops",   "title": "HR Operations",            "pin": "4418", "emp_id": "EMP-0533"},
   {"id": "meera",  "name": "Meera Nair",   "role": "hradmin", "title": "HR Administrator",         "pin": "5529", "emp_id": "EMP-0201"},
   {"id": "aud",    "name": "A. Kumar",     "role": "auditor", "title": "Internal Audit",           "pin": "6630", "emp_id": ""},
+  {"id": "imran",  "name": "Imran Sheikh", "role": "it",      "title": "IT service desk (laptops and accounts)", "pin": "8852", "emp_id": ""},
   {"id": "sunita", "name": "Sunita Gill",  "role": "admin",   "title": "Admin desk (seats and access cards)", "pin": "7741", "emp_id": ""}
 ]

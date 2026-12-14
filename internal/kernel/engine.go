@@ -578,7 +578,12 @@ func (a *App) createTask(c *core.Case, def StepDef) {
 		ActorID: "engine", Data: map[string]any{"task": t},
 	})
 	if def.Escalate {
-		a.startEscalation(t)
+		if due, ok := a.assetDue(c, def); ok {
+			// The laptop's ladder counts from the day it falls due.
+			a.startEscalationFrom(t, a.ladderStart(due))
+		} else {
+			a.startEscalation(t)
+		}
 	}
 	a.setStep(c.ID, def.ID, core.StepWaiting, "", false, "", "waiting: "+def.Title)
 }
@@ -621,7 +626,9 @@ func (a *App) completeTask(taskID, userID string, note string) error {
 		return err
 	}
 	a.stopEscalation(tt.ID, "task done")
-	a.markStepDone(tt.CaseID, a.mustStepDef(tt.CaseID, tt.StepID), userID, true, "", "")
+	def := a.mustStepDef(tt.CaseID, tt.StepID)
+	a.assetEvent(tt, def, userID)
+	a.markStepDone(tt.CaseID, def, userID, true, "", "")
 	return nil
 }
 
@@ -912,6 +919,10 @@ func (a *App) runImpl(caseID string, def StepDef) {
 			}
 		}
 		if err := a.startClocks(caseID, emp, c.BoundLWD, ffEligible); err != nil {
+			fail(err)
+			return
+		}
+		if err := a.startAssetClock(c); err != nil {
 			fail(err)
 			return
 		}

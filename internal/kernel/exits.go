@@ -224,3 +224,69 @@ func (a *App) accessReadBack(c *core.Case) (bool, string) {
 	}
 	return okAll, strings.Join(notes, " · ")
 }
+
+// ---------------------------------------------------------------- laptop
+
+// The laptop return is an obligation of its own (D2, D12): a ticket, two
+// events by two people (the employee declares it returned, IT acknowledges
+// it back), its own clock and its own escalation ladder. Nothing on the
+// F&F path depends on it, and silence never completes it.
+
+// assetDue is the day the laptop falls due, for the two laptop tasks.
+func (a *App) assetDue(c *core.Case, def StepDef) (string, bool) {
+	if c.Package != "exits" || (def.Impl != "asset_declare" && def.Impl != "asset_ack") {
+		return "", false
+	}
+	d, err := parseDate(exitDate(c))
+	if err != nil {
+		return "", false
+	}
+	return fdate(a.calendar.AddWorkingDays(d, a.exits.AssetReturnDueWorkingDays)), true
+}
+
+// startAssetClock opens the laptop's clock at acceptance. It closes only
+// on IT's acknowledgement (asset.acknowledged, observed by a person).
+func (a *App) startAssetClock(c *core.Case) error {
+	if c.Package != "exits" || len(c.Steps) == 0 || c.Steps["asset_ack"] == nil {
+		return nil
+	}
+	due, ok := a.assetDue(c, StepDef{Impl: "asset_ack"})
+	if !ok {
+		return fmt.Errorf("no last working day to date the laptop return from")
+	}
+	return a.emit(core.Receipt{
+		CaseID: c.ID, Action: "obligation.started", ActorType: "system",
+		Data: map[string]any{"obligation": core.Obligation{
+			ID: "OB-" + c.ID + "-asset", CaseID: c.ID, RuleID: "asset_return", Status: core.ClockOpen,
+			Title: fmt.Sprintf("Laptop back with IT within %d working day(s) of the last working day; F&F does not wait for it",
+				a.exits.AssetReturnDueWorkingDays),
+			Basis:      "rules/exits.json (asset_return_due_working_days)",
+			StartEvent: "separation.accepted", StartDate: c.BoundLWD, DueDate: due,
+			EvidenceRequired: core.EvObserved, ClosesOnAction: "asset.acknowledged",
+		}},
+	})
+}
+
+// assetEvent receipts one of the laptop's two events when its task is done.
+func (a *App) assetEvent(t core.Task, def StepDef, userID string) {
+	action := map[string]string{"asset_declare": "asset.declared", "asset_ack": "asset.acknowledged"}[def.Impl]
+	if action == "" {
+		return
+	}
+	c, ok := a.Case(t.CaseID)
+	if !ok {
+		return
+	}
+	emp, _ := a.Employee(c.EmployeeID)
+	data := map[string]any{"task_id": t.ID, "assets": strings.Join(emp.Assets, ", "),
+		"ticket": a.committedRef(c.ID, "asset_ticket")}
+	ev := ""
+	if action == "asset.acknowledged" {
+		ev = core.EvObserved // IT has the laptop in hand
+		data["note"] = "IT acknowledged the laptop back"
+	} else {
+		data["note"] = "the employee declared the laptop returned; IT's acknowledgement closes the clock"
+	}
+	_ = a.emit(core.Receipt{CaseID: t.CaseID, StepID: t.StepID, Action: action, ActorType: "human",
+		ActorID: userID, Evidence: ev, Data: data})
+}

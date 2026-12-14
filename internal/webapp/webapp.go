@@ -183,7 +183,7 @@ func homeFor(u core.User) string {
 	switch u.Role {
 	case "leaver":
 		return "/chat"
-	case "manager", "payroll":
+	case "manager", "payroll", "it":
 		return "/work"
 	case "admin":
 		return "/readiness"

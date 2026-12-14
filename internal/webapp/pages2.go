@@ -169,8 +169,8 @@ func (s *Server) canSeeCase(u core.User, c *core.Case) bool {
 		}
 		e, ok := s.app.Employee(c.EmployeeID)
 		return ok && canSeeEmployee(u, e)
-	case "admin":
-		// The Admin desk: only cases where it holds a seat and card task.
+	case "admin", "it":
+		// The Admin desk and IT: only cases where they hold a task.
 		for _, t := range s.app.TasksFor(u.Role, u.ID) {
 			if t.CaseID == c.ID {
 				return true

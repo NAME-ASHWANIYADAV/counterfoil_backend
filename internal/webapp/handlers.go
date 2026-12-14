@@ -105,7 +105,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		Head  string
 	}
 	users := s.app.Users()
-	order := map[string]int{"leaver": 0, "manager": 1, "payroll": 2, "hrops": 3, "hradmin": 4, "auditor": 5, "admin": 6}
+	order := map[string]int{"leaver": 0, "manager": 1, "payroll": 2, "hrops": 3, "hradmin": 4, "auditor": 5, "admin": 6, "it": 7}
 	sort.SliceStable(users, func(i, j int) bool { return order[users[i].Role] < order[users[j].Role] })
 	v := vm{Users: users}
 	// The ledger, live: the login proves the product before anyone signs
@@ -407,7 +407,7 @@ type workVM struct {
 
 // Roles named in spec §6, per surface. Every page names its roles.
 var (
-	taskRoles     = []string{"leaver", "manager", "payroll", "hrops", "hradmin", "admin"}
+	taskRoles     = []string{"leaver", "manager", "payroll", "hrops", "hradmin", "admin", "it"}
 	approvalRoles = []string{"manager", "payroll", "hrops", "hradmin", "auditor"}
 	receiptRoles  = []string{"leaver", "manager", "payroll", "hrops", "hradmin", "auditor"}
 	surveyRoles   = []string{"leaver", "manager", "hrops", "hradmin"}

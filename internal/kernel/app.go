@@ -105,6 +105,7 @@ type App struct {
 	esc             *EscalationRules  // ladder timings (rules/escalation.json)
 	acked           map[string]bool   // task ids acknowledged by their owner
 	joiners         *JoinerRules      // kit rules and eligibility (rules/joiners.json); nil if absent
+	exits           *ExitRules        // exit timings (rules/exits.json; defaults when absent)
 	contacts        *core.Log         // personal contact details: kept out of receipts
 	pendingContacts *core.Log         // requested address corrections, on file only once granted
 	offers          *OfferTemplates   // offer letter templates (rules/offers.json); nil if absent
@@ -310,6 +311,11 @@ func (a *App) loadStatics() error {
 		return fmt.Errorf("escalation: %w", err)
 	}
 	a.esc = esc
+	ex, err := LoadExitRules(a.rulesFile("exits.json"))
+	if err != nil {
+		return err
+	}
+	a.exits = ex
 	if _, err := os.Stat(a.rulesFile("offers.json")); err == nil {
 		ot, err := LoadOfferTemplates(a.rulesFile("offers.json"))
 		if err != nil {

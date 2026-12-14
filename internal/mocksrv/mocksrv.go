@@ -204,6 +204,7 @@ func (s *Server) routes() {
 	// Delete is soft, as in Entra: the account stays in deleted items.
 	s.mux.HandleFunc("POST /directory/delete", s.setStatus("directory", "email", "deleted", Record{"enabled": false}))
 	s.mux.HandleFunc("POST /cards/revoke", s.setStatus("cards", "card_id", "revoked", nil))
+	s.mux.HandleFunc("POST /directory/sessions/revoke", s.revokeSessions)
 
 	s.sheetRoutes()
 	s.esignRoutes()
@@ -389,6 +390,38 @@ func (s *Server) setStatus(svcName, idField, status string, extra Record) http.H
 		s.save()
 		jsonOut(w, 200, rec)
 	}
+}
+
+// revokeSessions ends an account's sign-in sessions (Entra's
+// revokeSignInSessions). It is its own record field with its own
+// reference, so it never overwrites the reference of the disable.
+func (s *Server) revokeSessions(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	id, _ := body["email"].(string)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	svc := s.services["directory"]
+	rec, ok := svc.Records[id]
+	if !ok {
+		jsonOut(w, 404, Record{"error": "no such record", "email": id})
+		return
+	}
+	if want, _ := body["employee_id"].(string); want != "" {
+		if have, _ := rec["employee_id"].(string); have != "" && have != want {
+			jsonOut(w, 409, Record{"error": "record belongs to another employee", "email": id})
+			return
+		}
+	}
+	if svc.Lie {
+		jsonOut(w, 200, Record{"id": id, "sessions": "revoked"})
+		return
+	}
+	rec["sessions"] = "revoked"
+	rec["sessions_ref"] = r.Header.Get("X-Client-Ref")
+	rec["sessions_revoked"] = time.Now().UTC()
+	s.save()
+	jsonOut(w, 200, rec)
 }
 
 func (s *Server) list(svcName string, w http.ResponseWriter, r *http.Request) {

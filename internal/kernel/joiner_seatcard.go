@@ -47,6 +47,15 @@ func (a *App) seatCardRef(caseID string) string {
 	return ""
 }
 
+// adminRowRef is the Ref of the case's row in Admin's sheet (an Issue row
+// for a joiner, a Revoke row for a leaver).
+func (a *App) adminRowRef(c *core.Case) string {
+	if in, ok := a.committedIntent(c.ID, a.adminRowFor(c).issueStep); ok {
+		return core.Short(in.Key)
+	}
+	return ""
+}
+
 // sheetRows lists the sheet's rows carrying ref (every row when ref is "")
 // through the adapter bound to action.
 func (a *App) sheetRows(action, ref string) ([]adapters.Record, error) {
@@ -65,10 +74,14 @@ func (a *App) sheetRows(action, ref string) ([]adapters.Record, error) {
 
 // adminTask is the case's task for Admin, open or not.
 func (a *App) adminTask(caseID string) (core.Task, bool) {
+	check := "seat_card_check"
+	if c, ok := a.Case(caseID); ok {
+		check = a.adminRowFor(c).checkStep
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, t := range a.tasks {
-		if t.CaseID == caseID && t.StepID == "seat_card_check" {
+		if t.CaseID == caseID && t.StepID == check {
 			return *t, true
 		}
 	}
@@ -91,13 +104,11 @@ func (a *App) ensureAdminTask(c *core.Case, def StepDef) {
 	if _, ok := a.adminTask(c.ID); ok {
 		return
 	}
-	emp, _ := a.Employee(c.EmployeeID)
-	due := a.seatCardDue(c)
+	row := a.adminRowFor(c)
+	due := row.due
 	t := core.Task{
 		ID: fmt.Sprintf("TK-%04d", a.next("task")), CaseID: c.ID, StepID: def.ID, Role: "admin",
-		Title: fmt.Sprintf("Seat and access card — %s (joining %s; fill the row by %s)", emp.Name,
-			FDisplay(factStr(c, "joining_date")), FDisplay(due)),
-		Open: true, Created: time.Now().UTC(),
+		Title: row.title, Open: true, Created: time.Now().UTC(),
 	}
 	_ = a.emit(core.Receipt{CaseID: c.ID, StepID: def.ID, Action: "task.created", ActorType: "agent",
 		ActorID: "engine", Data: map[string]any{"task": t}})
@@ -113,7 +124,7 @@ func (a *App) replanAdminTask(caseID string) {
 	if !ok || !t.Open || c == nil {
 		return
 	}
-	due := a.seatCardDue(c)
+	due := a.adminRowFor(c).due
 	_ = a.emit(core.Receipt{CaseID: caseID, StepID: t.StepID, Action: "case.updated", ActorType: "agent",
 		ActorID: "admin_row", Data: map[string]any{"facts": map[string]any{"seat_card_due": due}}})
 	a.startEscalationFrom(t, a.ladderStart(due))
@@ -140,9 +151,10 @@ func (a *App) updateFacts(caseID, stepID string, facts map[string]any) {
 // Counterfoil wrote (F10).
 func (a *App) rowMismatch(c *core.Case, row adapters.Record) []string {
 	emp, _ := a.Employee(c.EmployeeID)
+	row0 := a.adminRowFor(c)
 	want := []struct{ col, v string }{
-		{"employee_id", c.EmployeeID}, {"type", "Issue"}, {"name", emp.Name},
-		{"date", factStr(c, "joining_date")}, {"location", emp.Location}, {"unit", factStr(c, "l1_unit")},
+		{"employee_id", c.EmployeeID}, {"type", row0.rowType}, {"name", emp.Name},
+		{"date", row0.date}, {"location", emp.Location}, {"unit", row0.unit},
 	}
 	var diffs []string
 	for _, w := range want {
@@ -160,9 +172,10 @@ func (a *App) adminRowCheck(caseID string, def StepDef) {
 	if !ok {
 		return
 	}
-	issue, ok := a.committedIntent(caseID, "seat_card")
+	spec := a.adminRowFor(c)
+	issue, ok := a.committedIntent(caseID, spec.issueStep)
 	if !ok {
-		a.openInDoubt(caseID, def.ID, "", "hrops", "no Issue row on record to check", nil)
+		a.openInDoubt(caseID, def.ID, "", "hrops", "no "+spec.rowType+" row on record to check", nil)
 		return
 	}
 	a.ensureAdminTask(c, def)
@@ -207,6 +220,11 @@ func (a *App) adminRowCheck(caseID string, def StepDef) {
 	}
 	status, seat, card := strings.TrimSpace(str(row, "status")), strings.TrimSpace(str(row, "seat_no")), strings.TrimSpace(str(row, "card_no"))
 	switch {
+	case strings.EqualFold(status, "Done") && !spec.needSeatCard:
+		a.updateFacts(caseID, def.ID, map[string]any{"card_revoke_state": "done", "card_revoke_row": str(row, "id")})
+		a.closeAdminTask(caseID, "Admin's row shows Done")
+		a.markStepDone(caseID, def, "agent:admin_row", false, core.EvObserved, fmt.Sprintf(
+			"row %s shows Done: the access card is revoked (observed in Admin's columns; the card itself cannot be seen)", str(row, "id")))
 	case strings.EqualFold(status, "Done") && seat != "" && card != "":
 		a.updateFacts(caseID, def.ID, map[string]any{"seat_no": seat, "card_no": card,
 			"seat_card_state": "done", "seat_card_row": str(row, "id")})

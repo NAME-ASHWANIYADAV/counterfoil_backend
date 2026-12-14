@@ -306,7 +306,7 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["ticket_id"] = factStr(c, "withdraw_ticket")
 		args["status"] = "closed"
 		args["note"] = "closed: the candidate withdrew before joining"
-	case "directory.disable", "directory.account.enable", "directory.account.disable", "directory.account.delete":
+	case "directory.disable", "directory.account.enable", "directory.account.disable", "directory.account.delete", "directory.sessions.revoke":
 		args["email"] = emp.Email
 	case "directory.account.create":
 		// Created disabled; enabled on the joining day by its own step.
@@ -337,16 +337,26 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["request"] = "Open"
 		args["request_note"] = "seat and access card for a new joiner; please fill the row by " + a.seatCardDue(c)
 	case "cards.update":
+		if c.Package == "exits" {
+			args["ref"] = a.adminRowRef(c)
+			args["date"] = exitDate(c)
+			args["request"] = "Changed"
+			args["request_note"] = "last working day changed: revoke the card on " + exitDate(c)
+			break
+		}
 		args["ref"] = a.seatCardRef(c.ID)
 		args["date"] = factStr(c, "joining_date")
 		args["request"] = "Changed"
 		args["request_note"] = "date of joining changed; please fill the row by " + a.seatCardDue(c)
 	case "cards.cancel":
-		args["ref"] = a.seatCardRef(c.ID)
+		args["ref"] = a.adminRowRef(c)
 		args["request"] = "Cancelled"
 		args["request_note"] = "the candidate withdrew: nothing to issue"
+		if c.Package == "exits" {
+			args["request_note"] = "the resignation was revoked: do not revoke the card"
+		}
 	case "cards.revoke":
-		args["card_id"] = emp.CardID
+		a.revokeRowArgs(c, emp, args)
 	case "payroll.stage":
 		if c.Package == "onboarding" {
 			args["payroll_id"] = emp.PayrollID

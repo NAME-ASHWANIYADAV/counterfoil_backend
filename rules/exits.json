@@ -1,0 +1,6 @@
+{
+  "format": "counterfoil.exits/v1",
+  "note": "Exit timings HR changes without a code change. Access goes off on the last working day at access_off_at (IST); a termination takes it off at once. The laptop is due back asset_return_due_working_days working days after the last working day; F&F never waits for it.",
+  "access_off_at": "18:00",
+  "asset_return_due_working_days": 0
+}

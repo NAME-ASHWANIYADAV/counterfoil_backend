@@ -199,10 +199,8 @@ func (a *App) Evaluate(caseID string) {
 		if dated && due > fdate(a.today()) {
 			continue // T-n has not arrived
 		}
-		if def.At == "lwd" && c.BoundLWD != "" {
-			if fdate(time.Now()) < c.BoundLWD {
-				continue // the cut-off has not arrived
-			}
+		if ready, dated := a.lwdStepReady(c, def); dated && !ready {
+			continue // the cut-off (or the read-back day) has not arrived
 		}
 		a.startStep(c, def)
 		// Re-read the case so later steps see fresh state this pass.
@@ -931,13 +929,13 @@ func (a *App) runImpl(caseID string, def StepDef) {
 			a.markStepDone(caseID, def, "agent:day1_check", false, core.EvAttributed, sum)
 			return
 		}
-		okAll, sum := a.clearanceCheck(c, emp)
+		okAll, sum := a.accessReadBack(c)
 		update(map[string]any{"clearance": sum})
 		if !okAll {
-			a.openInDoubt(caseID, def.ID, "", "hrops", "clearance re-check failed: "+sum, nil)
+			a.openInDoubt(caseID, def.ID, "", "hrops", "read-back after the last working day failed: "+sum, nil)
 			return
 		}
-		a.markStepDone(caseID, def, "agent:clearance", false, core.EvAttributed, sum)
+		a.markStepDone(caseID, def, "agent:clearance", false, core.EvObserved, sum)
 	case "ff_compute":
 		buyout := c.Buyout
 		nf, _ := asJSON[NoticeFacts](c.Facts["notice"])
@@ -1026,24 +1024,6 @@ func (a *App) recordsCheck(emp core.Employee) (string, map[string]any) {
 	sum := strings.Join(notes, " · ")
 	facts["summary"] = sum
 	return sum, facts
-}
-
-func (a *App) clearanceCheck(c *core.Case, emp core.Employee) (bool, string) {
-	okAll := true
-	var notes []string
-	if rec, err := a.mockGet("/directory/users/" + emp.Email); err == nil && str(rec, "status") == "disabled" {
-		notes = append(notes, "directory disabled ✓")
-	} else {
-		okAll = false
-		notes = append(notes, "directory NOT disabled")
-	}
-	if rec, err := a.mockGet("/cards/cards/" + emp.CardID); err == nil && str(rec, "status") == "revoked" {
-		notes = append(notes, "card revoked ✓")
-	} else {
-		okAll = false
-		notes = append(notes, "card NOT revoked")
-	}
-	return okAll, strings.Join(notes, " · ")
 }
 
 func (a *App) maybeCloseCase(caseID string) {

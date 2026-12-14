@@ -1,0 +1,226 @@
+package kernel
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strconv"
+	"strings"
+
+	"counterfoil/internal/core"
+)
+
+// Journey D, exit clearance (spec §5 D). Access goes off on the last
+// working day at the cut-off (18:00 IST by default), or at once on a
+// termination: the account is disabled, then its sessions are revoked as
+// a step of its own, so a revoke that fails is its own in-doubt item
+// (D10). The access card is a Revoke row in Admin's sheet, done when
+// Admin's row shows Done. One read-back of each system's own record runs
+// the working day after the last working day.
+
+// ExitRules is rules/exits.json.
+type ExitRules struct {
+	Format string `json:"format"`
+	Note   string `json:"note,omitempty"`
+	// AccessOffAt is the time of day (IST, hh:mm) access goes off on the
+	// last working day.
+	AccessOffAt string `json:"access_off_at"`
+	// AssetReturnDueWorkingDays: the laptop is due back this many working
+	// days after the last working day (0: on the day).
+	AssetReturnDueWorkingDays int `json:"asset_return_due_working_days"`
+
+	offAt int // minutes after midnight
+}
+
+// LoadExitRules reads the exit timings. A missing file gives the spec
+// defaults (access off at 18:00, laptop due on the last working day).
+func LoadExitRules(path string) (*ExitRules, error) {
+	r := &ExitRules{}
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		if err := json.Unmarshal(b, r); err != nil {
+			return nil, fmt.Errorf("exits %s: %w", path, err)
+		}
+		if r.Format != "counterfoil.exits/v1" {
+			return nil, fmt.Errorf("exits %s: format %q is not counterfoil.exits/v1", path, r.Format)
+		}
+	}
+	m, err := clockMinutes(r.AccessOffAt, "18:00")
+	if err != nil {
+		return nil, fmt.Errorf("exits %s: access_off_at %w", path, err)
+	}
+	if r.AssetReturnDueWorkingDays < 0 {
+		return nil, fmt.Errorf("exits %s: asset_return_due_working_days must not be negative", path)
+	}
+	r.offAt = m
+	if r.AccessOffAt == "" {
+		r.AccessOffAt = "18:00"
+	}
+	return r, nil
+}
+
+// Exits returns the exit timings in force.
+func (a *App) Exits() *ExitRules { return a.exits }
+
+// terminated reports whether the case's person was terminated (D9).
+func terminated(c *core.Case) bool { return c.Facts["terminated"] == true }
+
+// exitDate is the day access goes off: the termination date for a
+// termination, else the bound last working day.
+func exitDate(c *core.Case) string {
+	if terminated(c) {
+		if d := factStr(c, "terminated_on"); d != "" {
+			return d
+		}
+	}
+	return c.BoundLWD
+}
+
+// lwdOffset parses a step's "at": "lwd" is the cut-off on the last working
+// day, "lwd+N" N working days after it (from the start of that day).
+func lwdOffset(at string) (int, bool) {
+	if at == "lwd" {
+		return 0, true
+	}
+	rest, ok := strings.CutPrefix(at, "lwd+")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil || n < 1 {
+		return 0, false
+	}
+	return n, true
+}
+
+// lwdStepReady plans a timer for an LWD-dated step (on the record before
+// it runs) and reports whether the step may run now. The second value is
+// false for steps not dated from the LWD. A termination takes access off
+// at once, not at the cut-off (D9).
+func (a *App) lwdStepReady(c *core.Case, def StepDef) (bool, bool) {
+	n, ok := lwdOffset(def.At)
+	if !ok {
+		return false, false
+	}
+	if n == 0 && terminated(c) {
+		return true, true
+	}
+	lwd := exitDate(c)
+	d, err := parseDate(lwd)
+	if err != nil {
+		return false, true // no bound date: never run on a guess
+	}
+	due := lwd
+	basis := fmt.Sprintf("on the last working day %s at %s IST (rules/exits.json)", lwd, a.exits.AccessOffAt)
+	if n > 0 {
+		due = fdate(a.calendar.AddWorkingDays(d, n))
+		basis = fmt.Sprintf("%d working day(s) after the last working day %s (%s calendar)", n, lwd, a.calendar.Name)
+	}
+	_ = a.SetTimer(Timer{ID: stepTimerID(c.ID, def.ID), CaseID: c.ID, StepID: def.ID, Kind: "step", Due: due, Basis: basis})
+	today := fdate(a.today())
+	switch {
+	case today < due:
+		return false, true
+	case today > due || n > 0:
+		return true, true
+	}
+	return a.minuteIST() >= a.exits.offAt, true
+}
+
+// minuteIST is the time of day in IST on the app's clock, in minutes.
+func (a *App) minuteIST() int {
+	now := a.now().In(istZone)
+	return now.Hour()*60 + now.Minute()
+}
+
+// revokeRowArgs are Counterfoil's columns of the access card's Revoke row.
+func (a *App) revokeRowArgs(c *core.Case, emp core.Employee, args map[string]any) {
+	args["type"] = "Revoke"
+	args["name"] = emp.Name
+	args["date"] = exitDate(c)
+	args["location"] = emp.Location
+	args["requested_on"] = fdate(a.today())
+	args["request"] = "Open"
+	args["request_note"] = fmt.Sprintf("access card %s to revoke on the last working day; mark the row Done once it is revoked", emp.CardID)
+}
+
+// adminRow describes the case's row in Admin's sheet: which step added it,
+// which step checks it, and what Counterfoil wrote.
+type adminRow struct {
+	issueStep, checkStep string
+	rowType, date, unit  string
+	due                  string
+	needSeatCard         bool // Done counts only with a seat and a card number
+	title                string
+}
+
+func (a *App) adminRowFor(c *core.Case) adminRow {
+	emp, _ := a.Employee(c.EmployeeID)
+	if c.Package == "exits" {
+		d := exitDate(c)
+		return adminRow{issueStep: "revoke_card", checkStep: "card_check", rowType: "Revoke", date: d, due: d,
+			title: fmt.Sprintf("Access card %s to revoke — %s (last working day %s)", emp.CardID, emp.Name, FDisplay(d))}
+	}
+	due := a.seatCardDue(c)
+	return adminRow{issueStep: "seat_card", checkStep: "seat_card_check", rowType: "Issue",
+		date: factStr(c, "joining_date"), unit: factStr(c, "l1_unit"), due: due, needSeatCard: true,
+		title: fmt.Sprintf("Seat and access card — %s (joining %s; fill the row by %s)", emp.Name,
+			FDisplay(factStr(c, "joining_date")), FDisplay(due))}
+}
+
+// accessReadBack is the one read-back at LWD+1: each access effect is
+// read again from the target's own record, through its adapter, and
+// Admin's Revoke row is read again from Admin's columns.
+func (a *App) accessReadBack(c *core.Case) (bool, string) {
+	okAll := true
+	var notes []string
+	for _, step := range []struct{ id, label string }{
+		{"disable", "account disabled"}, {"revoke_sessions", "sessions revoked"},
+	} {
+		in, ok := a.committedIntent(c.ID, step.id)
+		def, dok := a.stepDef(c.ID, step.id)
+		if !ok || !dok || def.Effect == nil {
+			okAll = false
+			notes = append(notes, step.label+": no committed effect on record")
+			continue
+		}
+		verdict, ev, _, note := a.readBack(in, def)
+		if verdict == "applied" && evidenceAtLeast(ev, core.EvObserved) {
+			notes = append(notes, fmt.Sprintf("%s ✓ (%s)", step.label, ev))
+			continue
+		}
+		okAll = false
+		notes = append(notes, fmt.Sprintf("%s NOT confirmed: %s", step.label, firstNonEmpty(note, verdict)))
+	}
+	if in, ok := a.committedIntent(c.ID, "revoke_card"); ok {
+		rows, err := a.sheetRows(in.Action, core.Short(in.Key))
+		var ours int
+		done := false
+		for _, r := range rows {
+			if str(r, "ref") == core.Short(in.Key) {
+				ours++
+				done = strings.EqualFold(strings.TrimSpace(str(r, "status")), "Done")
+			}
+		}
+		switch {
+		case err != nil:
+			okAll = false
+			notes = append(notes, "access card: the Admin sheet could not be read")
+		case ours == 1 && done:
+			notes = append(notes, "access card Revoke row Done ✓ (observed)")
+		default:
+			okAll = false
+			notes = append(notes, "access card Revoke row NOT Done")
+		}
+	} else {
+		okAll = false
+		notes = append(notes, "access card: no Revoke row on record")
+	}
+	return okAll, strings.Join(notes, " · ")
+}

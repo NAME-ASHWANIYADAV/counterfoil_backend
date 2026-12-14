@@ -116,13 +116,22 @@
       "params": {"path": "/cards/requests/update", "collection": "cards/requests"}
     },
     "cards.revoke": {
-      "identity_fields": [],
-      "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],
+      "identity_fields": ["employee_id","type"],
+      "write_fields": ["employee_id","type","name","date","location","requested_on","request","request_note"],
+      "idempotency": "search_before_create",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/cards/requests", "collection": "cards/requests"}
+    },
+    "directory.sessions.revoke": {
+      "identity_fields": ["employee_id"],
+      "write_fields": ["employee_id","email"],
       "idempotency": "convergent",
       "read_back": "state_probe",
       "evidence": "attributed",
       "lag_seconds": 0,
-      "params": {"path": "/cards/revoke", "collection": "cards/cards", "probe": "/cards/cards/{field}", "probe_field": "card_id", "probe_status": "revoked"}
+      "params": {"path": "/directory/sessions/revoke", "collection": "directory/users", "probe": "/directory/users/{field}", "probe_field": "email", "probe_key": "sessions", "probe_status": "revoked", "probe_ref_key": "sessions_ref"}
     },
     "payroll.stage": {
       "identity_fields": [],

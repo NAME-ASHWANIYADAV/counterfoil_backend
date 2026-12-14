@@ -173,7 +173,9 @@ func (a *Adapter) ReadBack(ctx context.Context, in core.Intent, _ adapters.Reply
 }
 
 // probe checks state-style targets (directory, cards) where the end state can
-// exist without our reference on it. Any failure means "not found".
+// exist without our reference on it. The record's probe_key field (default
+// status) must hold probe_status; probe_ref_key (default last_action_ref)
+// carrying our reference makes it attributed. Any failure means "not found".
 func (a *Adapter) probe(ctx context.Context, in core.Intent) (string, string, bool) {
 	p, _ := a.params(in.Action) // ReadBack has already validated the action
 	if p["probe"] == "" {
@@ -196,10 +198,17 @@ func (a *Adapter) probe(ctx context.Context, in core.Intent) (string, string, bo
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rec); err != nil {
 		return "", "", false
 	}
-	if str(rec, "status") != p["probe_status"] {
+	stateKey, refKey := p["probe_key"], p["probe_ref_key"]
+	if stateKey == "" {
+		stateKey = "status"
+	}
+	if refKey == "" {
+		refKey = "last_action_ref"
+	}
+	if str(rec, stateKey) != p["probe_status"] {
 		return "", "", false
 	}
-	if str(rec, "last_action_ref") == core.Short(in.Key) {
+	if str(rec, refKey) == core.Short(in.Key) {
 		return core.EvAttributed, str(rec, "id"), true
 	}
 	return core.EvObserved, str(rec, "id"), true

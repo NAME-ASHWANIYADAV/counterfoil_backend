@@ -688,6 +688,12 @@ func (a *App) reassignLeaverWork(c *core.Case) {
 				subject = tc.EmployeeID
 			}
 			tto, twhy := a.leaverSuccessor(c.EmployeeID, leaver, t.Role, subject)
+			if tto == "" {
+				a.openCaseInDoubt(t.CaseID, fmt.Sprintf(
+					"task %s (%s) is held by %s, whose access is off, and no one qualifies to take it (the task's role or HR Ops, access on, not the case's subject): it was not reassigned; HR Ops decides",
+					t.ID, t.StepID, a.userName(leaver)))
+				continue
+			}
 			_ = a.emit(core.Receipt{CaseID: t.CaseID, StepID: t.StepID, Action: "task.reassigned", ActorType: "system",
 				ActorID: "kernel", Data: map[string]any{"task_id": t.ID, "from": leaver, "to": tto, "why": twhy}})
 		}
@@ -781,5 +787,12 @@ func (a *App) leaverSuccessor(empID, leaver, role, subject string) (string, stri
 			}
 		}
 	}
-	return a.taskOwner(core.Task{Role: "hrops"}), "the leaver's access is off and no one holding the task's role (in the reporting line, for a manager's task) qualifies: reassigned to HR Ops"
+	// HR Ops takes it, checked like anyone else: not the leaver, not the
+	// task case's subject, access on. "" when no one qualifies.
+	for _, u := range users {
+		if u.Role == "hrops" && u.ID != leaver && (u.EmpID == "" || (u.EmpID != subject && !a.AccessOff(u.EmpID))) {
+			return u.ID, "the leaver's access is off and no one holding the task's role (in the reporting line, for a manager's task) qualifies: reassigned to HR Ops"
+		}
+	}
+	return "", ""
 }

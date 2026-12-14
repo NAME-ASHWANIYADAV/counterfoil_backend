@@ -67,3 +67,28 @@ func TestD11NoQualifiedApproverGoesToHROps(t *testing.T) {
 		t.Fatal("no HR Ops item for a decision with no qualified approver")
 	}
 }
+
+// D11: the HR Ops fallback is checked like any successor: never the
+// leaver, the task case's subject, or someone whose access is off. With
+// no one left, the task stays put and HR Ops gets an item.
+func TestD11HROpsFallbackIsChecked(t *testing.T) {
+	e := newUsersEnv(t)
+	c := openTestCase(t, e.a, "EXIT-RIYA", "exits", exitEmp)
+	tk := core.Task{ID: "TK-9001", CaseID: c.ID, StepID: "handover", Role: "manager", UserID: "dev", Open: true}
+	if err := e.a.emit(core.Receipt{CaseID: c.ID, StepID: "handover", Action: "task.created", ActorType: "system",
+		Data: map[string]any{"task": tk}}); err != nil {
+		t.Fatal(err)
+	}
+	// Dev (the only HR Ops user, EMP-0533) leaves.
+	e.leave(t, "EXIT-DEV", "EMP-0533")
+	got, _ := e.a.taskByID(tk.ID)
+	if got.UserID != "dev" {
+		t.Fatalf("task moved to %q; no one qualified", got.UserID)
+	}
+	if !e.hropsItemOn(c.ID, "no one qualifies") {
+		t.Fatal("no HR Ops item for the task no one could take")
+	}
+	if to, _ := e.a.leaverSuccessor("EMP-0870", "arjun", "it", "EMP-0533"); to != "" && to == "dev" {
+		t.Fatal("a task went to its own case's subject")
+	}
+}

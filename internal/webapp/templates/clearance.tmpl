@@ -1,0 +1,27 @@
+{{define "clearance"}}{{template "head" .}}
+<div class="topbar"><h1>Exit clearance</h1>
+  <span class="crumb">who has cleared, who has not, and since when, as each system's own record shows it; the board fixes nothing</span></div>
+<main id="main" data-live="1">{{template "clearance-main" .}}</main>
+{{template "foot" .}}{{end}}
+
+{{define "clearance-main"}}
+{{$b := .Data}}
+<div class="stack">
+  <div class="card tight">
+    <div class="hd"><h2>Leavers</h2><span class="note">{{len $b.Rows}} open · today {{fdisplay $b.Today}} · payroll is the MYND payroll (stand-in): MYND publishes no API</span></div>
+    <table class="t">
+      <tr><th style="width:150px">Case</th><th>Leaver</th><th style="width:110px">LWD</th><th>Items</th><th style="width:170px">Final wages clock</th></tr>
+      {{range $b.Rows}}
+      <tr>
+        <td><a href="/cases/{{.CaseID}}">{{.CaseID}}</a></td>
+        <td><b>{{.Name}}</b><div class="note">{{.EmployeeID}}{{if .Terminated}} · terminated{{end}} · {{.Open}} not cleared</div></td>
+        <td>{{fdisplay .LWD}}</td>
+        <td>{{range .Items}}<div><span class="pill p-{{.Status}}">{{if .Cleared}}cleared{{else}}not cleared{{end}}</span> {{.Label}}
+          <span class="note">· {{.Source}}{{if .Evidence}} · {{.Evidence}}{{end}} · since {{.Since.Format "02 Jan 15:04"}}{{if .Note}} · {{.Note}}{{end}}</span></div>{{end}}</td>
+        <td>{{if .WagesDue}}due {{fdisplay .WagesDue}} · <span class="pill p-{{.WagesStatus}}">{{.WagesStatus}}</span>{{else}}<span class="note">not started</span>{{end}}</td>
+      </tr>
+      {{else}}<tr><td colspan="5" class="empty">No open exit case.</td></tr>{{end}}
+    </table>
+  </div>
+</div>
+{{end}}

@@ -376,6 +376,18 @@ func (s *Server) aboutPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "about", "", "About", v)
 }
 
+// ---------------------------------------------------------------- clearance
+
+// clearancePage is the exit clearance board (6.3): the F&F owner and HR
+// see each leaver's items. It carries names, ids and dates only: no
+// salary, settlement amount or personal address (spec §6).
+func (s *Server) clearancePage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireUser(w, r, "payroll", "hrops", "hradmin", "auditor"); !ok {
+		return
+	}
+	s.render(w, r, "clearance", "clearance", "Exit clearance", s.app.Clearance())
+}
+
 // ---------------------------------------------------------------- readiness
 
 type readinessVM struct {

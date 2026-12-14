@@ -34,15 +34,6 @@ type ipLimiter struct {
 
 func newIPLimiter() *ipLimiter { return &ipLimiter{wins: map[string]*hookWindow{}} }
 
-// over reports, without counting anything, whether key has already used
-// its budget in its current window.
-func (l *ipLimiter) over(key string, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	w := l.wins[key]
-	return w != nil && now.Sub(w.start) < time.Minute && w.n >= hookPerMinute
-}
-
 func (l *ipLimiter) allow(key string, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()

@@ -164,6 +164,9 @@ func TestDocuSignHookLimitsOnlyFailedHMAC(t *testing.T) {
 	if limited != 20 {
 		t.Fatalf("limited %d forged posts, want 20", limited)
 	}
+	if code := hookPost(s, "203.0.113.7:40000", "", body, true); code != http.StatusOK {
+		t.Fatalf("a signed webhook from the limited source = %d, want 200", code)
+	}
 	if code := hookPost(s, "203.0.113.8:40000", "", body, true); code != http.StatusOK {
 		t.Fatalf("a signed webhook from a fresh source = %d, want 200", code)
 	}
@@ -172,11 +175,11 @@ func TestDocuSignHookLimitsOnlyFailedHMAC(t *testing.T) {
 	}
 }
 
-// Refusals are cheap: a post with no signature header is refused before
-// its body is read; a source already over its unverified budget is
-// refused before its body is read; and the body is capped at a realistic
-// Connect payload size.
-func TestDocuSignHookRefusesCheaply(t *testing.T) {
+// A post with no signature header is refused before its body is read; a
+// signed post is always verified, so a source whose unverified budget
+// 1,000 forged posts exhausted still gets a correctly signed webhook
+// through; the body read is capped at a realistic Connect payload size.
+func TestDocuSignHookVerifiesBeforeLimiting(t *testing.T) {
 	s, _, _ := newOfferServer(t, withHookKey)
 	post := func(remote string, body []byte, sig string) (int, int) {
 		cb := &countingBody{r: strings.NewReader(string(body))}
@@ -194,20 +197,18 @@ func TestDocuSignHookRefusesCheaply(t *testing.T) {
 		t.Fatalf("unsigned post = %d after reading %d bytes, want 401 and nothing read", code, read)
 	}
 	forged := mocksrv.ConnectSignature("not-the-key", big)
-	refused, readOver := 0, 0
+	refused := 0
 	for i := 0; i < 1000; i++ {
-		code, read := post("192.0.2.2:1", big, forged)
-		if code == http.StatusTooManyRequests {
+		if code, _ := post("192.0.2.2:1", big, forged); code == http.StatusTooManyRequests {
 			refused++
-			readOver += read
 		}
 	}
-	if refused != 1000-hookPerMinute || readOver != 0 {
-		t.Fatalf("forged flood: %d refused with %d bytes read, want %d refused and nothing read", refused, readOver, 1000-hookPerMinute)
+	if refused != 1000-hookPerMinute {
+		t.Fatalf("forged flood: %d refused with 429, want %d", refused, 1000-hookPerMinute)
 	}
 	small := []byte(`{"data":{"envelopeId":"x"}}`)
-	if code, _ := post("192.0.2.3:1", small, mocksrv.ConnectSignature(hookTestKey, small)); code != http.StatusOK {
-		t.Fatalf("a signed webhook from a fresh source during the flood = %d, want 200", code)
+	if code, _ := post("192.0.2.2:1", small, mocksrv.ConnectSignature(hookTestKey, small)); code != http.StatusOK {
+		t.Fatalf("a signed webhook from the flooded source = %d, want 200", code)
 	}
 	huge := []byte(`{"pad":"` + strings.Repeat("a", hookMaxBody) + `"}`)
 	code, read := post("192.0.2.4:1", huge, mocksrv.ConnectSignature(hookTestKey, huge))

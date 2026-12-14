@@ -120,23 +120,14 @@ func (s *Server) offerDocument(w http.ResponseWriter, r *http.Request) {
 // Connect HMAC, which is checked before anything in the body is read.
 // What a verified message says is only a hint to read the envelope back.
 //
-// Refusals are kept cheap. A post with no signature header is refused
-// before its body is read. A source that has already used its budget of
-// unverified posts is refused before its body is read (a signed webhook
-// from it too: DocuSign retries, and the sweep covers it). The body is
-// capped at hookMaxBody. Only a post whose HMAC fails counts against its
-// source, so signed webhooks never use up a budget.
+// A post with no signature header is refused (401) before its body is
+// read. A signed post is never refused before its HMAC is checked, so
+// forged traffic from a shared address (a proxy) cannot starve real
+// webhooks from it; the body is capped at hookMaxBody, which bounds the
+// cost of checking. Only a post whose HMAC fails counts against its
+// source's budget: 401 within it, 429 once over.
 func (s *Server) docusignHook(w http.ResponseWriter, r *http.Request) {
-	src, now := hookSource(r), time.Now()
-	if s.hookLimiter.over(src, now) {
-		tooMany(w)
-		return
-	}
 	if r.Header.Get("X-DocuSign-Signature-1") == "" {
-		if !s.hookLimiter.allow(src, now) {
-			tooMany(w)
-			return
-		}
 		code, msg := s.app.ESignHook(nil, r.Header)
 		hookReply(w, code, msg)
 		return
@@ -147,11 +138,10 @@ func (s *Server) docusignHook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(body) > hookMaxBody {
-		s.hookLimiter.allow(src, now)
 		http.Error(w, "webhook body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	if !s.app.ConnectVerified(body, r.Header) && !s.hookLimiter.allow(src, now) {
+	if !s.app.ConnectVerified(body, r.Header) && !s.hookLimiter.allow(hookSource(r), time.Now()) {
 		tooMany(w)
 		return
 	}

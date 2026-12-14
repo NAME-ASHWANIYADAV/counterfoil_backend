@@ -257,3 +257,52 @@ func TestContradictoryNoticeIsNotSeparationApproved(t *testing.T) {
 		t.Fatalf("unchanged contradictory record re-emitted: %+v", again)
 	}
 }
+
+// A DOJ moved A->B->A->B is four real changes: each produces an event,
+// even when it lands on a date seen before.
+func TestDOJMovedBackAndForthEmitsEachMove(t *testing.T) {
+	a, b := day(2026, 12, 21), day(2027, 1, 4)
+	src := &fakeSource{recs: []hris.Associate{{ID: "59729", Status: "Pending", DOJ: a, UpdatedAt: day(2026, 12, 1)}}}
+	r := &recorder{}
+	p := r.poller(src)
+	ctx := context.Background()
+	if n, err := p.PollOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("first sight = %d, %v", n, err)
+	}
+	moves := []time.Time{b, a, b}
+	for i, d := range moves {
+		src.recs = []hris.Associate{{ID: "59729", Status: "Pending", DOJ: d, UpdatedAt: day(2026, 12, 2+i)}}
+		if n, err := p.PollOnce(ctx); err != nil || n != 1 {
+			t.Fatalf("move %d to %s = %d events, %v; want 1", i+1, ymd(d), n, err)
+		}
+		// Re-polling the same change (the overlap window) dedupes.
+		if n, err := p.PollOnce(ctx); err != nil || n != 0 {
+			t.Fatalf("re-poll of move %d = %d events, %v; want 0", i+1, n, err)
+		}
+	}
+	if got := types(r.emitted); len(got) != 4 || got[1] != JoinerDOJChanged || got[3] != JoinerDOJChanged {
+		t.Fatalf("emitted = %v", got)
+	}
+}
+
+// The DOJ-change key is the transition and the record's server
+// updated_at: the same change seen twice keys the same; a repeat of the
+// same transition at a later updated_at keys differently.
+func TestDOJChangeKeyIsTransitionAndUpdatedAt(t *testing.T) {
+	prev := hris.Associate{ID: "59729", Status: "Pending", DOJ: day(2026, 12, 21), UpdatedAt: day(2026, 12, 1)}
+	cur := prev
+	cur.DOJ, cur.UpdatedAt = day(2027, 1, 4), day(2026, 12, 2)
+	k1 := Diff(&prev, cur)[0].Key
+	if k := Diff(&prev, cur)[0].Key; k != k1 {
+		t.Fatal("the same change must key the same")
+	}
+	later := cur
+	later.UpdatedAt = day(2026, 12, 9)
+	if k := Diff(&prev, later)[0].Key; k == k1 {
+		t.Fatal("a repeat of the transition at a later updated_at must key differently")
+	}
+	other := hris.Associate{ID: "59729", Status: "Pending", DOJ: day(2026, 12, 28), UpdatedAt: day(2026, 12, 1)}
+	if k := Diff(&other, cur)[0].Key; k == k1 {
+		t.Fatal("a different old DOJ is a different transition")
+	}
+}

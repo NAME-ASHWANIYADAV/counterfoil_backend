@@ -1,6 +1,8 @@
 package kernel
 
 import (
+	"time"
+
 	"testing"
 
 	"counterfoil/internal/core"
@@ -141,5 +143,41 @@ func TestA1DOJChangeUrgent(t *testing.T) {
 	tickets := mockRecords(t, srv, "itsm/tickets", "")
 	if len(tickets) != 1 || tickets[0]["due"] != "2027-01-11" || tickets[0]["priority"] != "urgent" {
 		t.Fatalf("tickets = %+v", tickets)
+	}
+}
+
+// A DOJ moved A->B->A->B after the ticket exists: each move is its own
+// event (keyed on the transition and the record's updated_at), and the
+// ticket ends on the last date, not on the one before.
+func TestA1DOJMovedBackAndForthEndsOnLastDate(t *testing.T) {
+	f := &fakeHRIS{recs: map[string]hris.Associate{}}
+	a, srv := newJoinerApp(t, withHRIS(f))
+	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")
+	id := joinerFromHRIS(t, a, f, "73004", "B3", "Employee", "2026-12-24")
+	confirmKit(t, a, id)
+	day := func(s string) time.Time { d, _ := time.Parse(time.DateOnly, s); return d }
+	prev := hris.Associate{ID: "73004", Status: "Pending", DOJ: day("2026-12-24"), UpdatedAt: day("2026-12-14")}
+	for i, d := range []string{"2027-01-20", "2026-12-24", "2027-01-20"} {
+		cur := prev
+		cur.DOJ, cur.UpdatedAt = day(d), prev.UpdatedAt.Add(time.Hour)
+		evs := intake.Diff(&prev, cur)
+		if len(evs) != 1 {
+			t.Fatalf("move %d: events = %+v", i+1, evs)
+		}
+		if err := a.IngestEvent(evs[0]); err != nil {
+			t.Fatal(err)
+		}
+		a.Tick()
+		prev = cur
+	}
+	if n := countAction(a, "hris.event.applied"); n != 4 {
+		t.Fatalf("hris.event.applied = %d, want 4 (pending + three moves)", n)
+	}
+	if c, _ := a.Case(id); factStr(c, "joining_date") != "2027-01-20" {
+		t.Fatalf("joining date = %s", factStr(c, "joining_date"))
+	}
+	tickets := mockRecords(t, srv, "itsm/tickets", "")
+	if len(tickets) != 1 || tickets[0]["due"] != "2027-01-20" {
+		t.Fatalf("tickets = %+v, want one ticket due 2027-01-20", tickets)
 	}
 }

@@ -74,6 +74,19 @@ func ymd(t time.Time) string {
 	return t.Format(time.DateOnly)
 }
 
+// dojChangeValue keys a DOJ change on its transition (old -> new) and the
+// record's server updated_at. Re-polling the same change keys the same and
+// dedupes; a DOJ moved back to a date seen before (A->B->A->B) is a new
+// change at a later updated_at and keys differently. A record with no
+// updated_at keys on the transition alone.
+func dojChangeValue(prev, cur hris.Associate) string {
+	v := ymd(prev.DOJ) + ">" + ymd(cur.DOJ)
+	if !cur.UpdatedAt.IsZero() {
+		v += "@" + cur.UpdatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return v
+}
+
 func event(typ, id, value string, data map[string]any) Event {
 	return Event{Key: EventKey(typ, id, value), Type: typ, AssociateID: id, Data: data}
 }
@@ -114,7 +127,7 @@ func Diff(prev *hris.Associate, cur hris.Associate) []Event {
 	case prev.Status != "Pending" && pendingNow:
 		out = append(out, event(JoinerPending, id, ymd(cur.DOJ), map[string]any{"doj": ymd(cur.DOJ)}))
 	case prev.Status == "Pending" && pendingNow && !prev.DOJ.Equal(cur.DOJ):
-		out = append(out, event(JoinerDOJChanged, id, ymd(cur.DOJ), map[string]any{"old": ymd(prev.DOJ), "new": ymd(cur.DOJ)}))
+		out = append(out, event(JoinerDOJChanged, id, dojChangeValue(*prev, cur), map[string]any{"old": ymd(prev.DOJ), "new": ymd(cur.DOJ)}))
 	}
 
 	// Separations.

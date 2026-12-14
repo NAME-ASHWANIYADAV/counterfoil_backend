@@ -179,17 +179,21 @@ func (a *App) applyDOJChange(ev joinerEvent) bool {
 		_ = a.emit(core.Receipt{CaseID: c.ID, Action: "indoubt.opened", ActorType: "system", ActorID: "intake",
 			Data: map[string]any{"item": it, "reason": it.Reason}})
 	}
-	// The same ticket, updated: one instance per new DOJ.
+	// The same ticket, updated: one instance per DOJ change. The instance
+	// names the change (new DOJ and event key), so a DOJ moved back to a
+	// date seen before updates the ticket again, while the same change
+	// re-applied after a restart finds its own intent and sends nothing.
+	inst := dojChangeInstance(newDOJ, ev.Key)
 	if ticket != "" {
-		if def, ok := a.stepDef(c.ID, "ticket_update@"+newDOJ); ok && def.Effect != nil {
+		if def, ok := a.stepDef(c.ID, "ticket_update@"+inst); ok && def.Effect != nil {
 			cc, _ := a.Case(c.ID)
 			a.setStep(c.ID, def.ID, core.StepRunning, "agent:dispatcher", false, "", "date of joining changed to "+newDOJ)
 			a.runEffect(cc, def)
 		}
 	}
-	// The same Admin row, its Date updated (A1): one instance per new DOJ.
+	// The same Admin row, its Date updated (A1): one instance per DOJ change.
 	if a.seatCardRef(c.ID) != "" {
-		if def, ok := a.stepDef(c.ID, "seat_card_update@"+newDOJ); ok && def.Effect != nil {
+		if def, ok := a.stepDef(c.ID, "seat_card_update@"+inst); ok && def.Effect != nil {
 			cc, _ := a.Case(c.ID)
 			a.setStep(c.ID, def.ID, core.StepRunning, "agent:dispatcher", false, "", "date of joining changed to "+newDOJ)
 			a.runEffect(cc, def)
@@ -199,6 +203,15 @@ func (a *App) applyDOJChange(ev joinerEvent) bool {
 	a.markApplied(ev, "date of joining changed to "+newDOJ)
 	a.Evaluate(c.ID) // re-plans the dated steps' timers from the new DOJ
 	return true
+}
+
+// dojChangeInstance is the step-instance suffix for one DOJ change.
+func dojChangeInstance(newDOJ, eventKey string) string {
+	k := eventKey
+	if len(k) > 8 {
+		k = k[:8]
+	}
+	return newDOJ + "." + k
 }
 
 // committedRef is the target's id for a step's committed effect, or "".

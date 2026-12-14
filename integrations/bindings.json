@@ -1,0 +1,10 @@
+{
+  "format": "counterfoil.bindings/v1",
+  "families": {
+    "itsm": "standin",
+    "directory": "standin",
+    "cards": "standin",
+    "payroll": "standin",
+    "canary": "standin"
+  }
+}

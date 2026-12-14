@@ -1,0 +1,65 @@
+{
+  "format": "counterfoil.adapter/v1",
+  "adapter": "standin",
+  "system": "Counterfoil mock server",
+  "mode": "standin",
+  "auth": "none",
+  "env": [],
+  "read_fields": ["id","status","client_ref","last_action_ref"],
+  "actions": {
+    "itsm.ticket.create": {
+      "identity_fields": [],
+      "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],
+      "idempotency": "native_key",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/itsm/tickets", "collection": "itsm/tickets"}
+    },
+    "directory.disable": {
+      "identity_fields": [],
+      "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],
+      "idempotency": "convergent",
+      "read_back": "state_probe",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/directory/disable", "collection": "directory/users", "probe": "/directory/users/{field}", "probe_field": "email", "probe_status": "disabled"}
+    },
+    "cards.revoke": {
+      "identity_fields": [],
+      "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],
+      "idempotency": "convergent",
+      "read_back": "state_probe",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/cards/revoke", "collection": "cards/cards", "probe": "/cards/cards/{field}", "probe_field": "card_id", "probe_status": "revoked"}
+    },
+    "payroll.stage": {
+      "identity_fields": [],
+      "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],
+      "idempotency": "native_key",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/payroll/stage", "collection": "payroll/payments"}
+    },
+    "payroll.release": {
+      "identity_fields": [],
+      "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],
+      "idempotency": "native_key",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/payroll/payments", "collection": "payroll/payments"}
+    },
+    "canary.create": {
+      "identity_fields": [],
+      "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],
+      "idempotency": "native_key",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/canarysys/items", "collection": "canarysys/items"}
+    }
+  }
+}

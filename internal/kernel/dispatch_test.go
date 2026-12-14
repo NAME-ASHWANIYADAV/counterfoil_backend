@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
@@ -389,6 +390,38 @@ func TestIdentityFieldsReuseIntent(t *testing.T) {
 
 	if n := len(a.ledger.All()); n != 1 {
 		t.Fatalf("ledger keys = %d, want 1", n)
+	}
+	if f.SendCount != 1 {
+		t.Fatalf("SendCount = %d, want 1", f.SendCount)
+	}
+}
+
+func TestReconcileHonoursLag(t *testing.T) {
+	f := newFake(exitsFields, nil)
+	spec := f.Spec.Actions["itsm.ticket.create"]
+	spec.LagSeconds = 2
+	f.Spec.Actions["itsm.ticket.create"] = spec
+	a, c, def := fakeExitApp(t, f, "EXIT-L6")
+
+	// The send happened, then the process "crashed" before settling, and
+	// the target has not shown the record yet.
+	args := a.effectArgs(c, def)
+	key := core.IntentKey(c.ID, def.ID, def.Effect.Action, spec.IdentityArgs(args))
+	in, began, err := a.ledger.Begin(core.Intent{Key: key, CaseID: c.ID, StepID: def.ID,
+		Action: def.Effect.Action, Target: f.Name(), Args: args})
+	if err != nil || !began {
+		t.Fatalf("ledger begin: began=%v err=%v", began, err)
+	}
+	if _, err := f.Send(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	f.LagCalls = 2
+
+	a.ReconcilePending()
+
+	got, _ := a.ledger.Get(key)
+	if got.State != core.IntentCommitted {
+		t.Fatalf("after reconcile state = %s, want COMMITTED (note: %s)", got.State, got.Note)
 	}
 	if f.SendCount != 1 {
 		t.Fatalf("SendCount = %d, want 1", f.SendCount)

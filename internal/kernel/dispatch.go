@@ -115,7 +115,9 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 	}
 	// Find before send: a record already carrying our reference means an
 	// earlier send landed (for example before the data disk was lost), so
-	// nothing is sent again.
+	// nothing is sent again. This runs only when Begin created the intent;
+	// an intent this ledger already holds goes to reconcileIntent, which
+	// waits out the declared lag before concluding nothing stands.
 	fctx, fcancel := a.opCtx()
 	rec, found, findErr := ad.Find(fctx, in)
 	fcancel()
@@ -481,8 +483,12 @@ func ownerRoleFor(e *EffectDef) string {
 // reconcileIntent re-establishes a PENDING intent after a crash or an
 // unknown outcome. It only observes; it never re-executes on its own
 // unless the target shows nothing AND the effect is retry-safe.
+//
+// The read-back waits out the target's declared lag window before
+// concluding "not applied", so a record that is merely slow to appear is
+// not re-sent.
 func (a *App) reconcileIntent(in core.Intent, def StepDef) {
-	verdict, evidence, extRef, note := a.readBack(in, def)
+	verdict, evidence, extRef, note := a.readBackWithLag(in, def)
 	switch verdict {
 	case "applied":
 		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {

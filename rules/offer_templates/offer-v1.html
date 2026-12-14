@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Offer of employment {{.OfferRef}}</title>
+<style>
+body { font-family: Georgia, serif; max-width: 42rem; margin: 2rem auto; line-height: 1.5; color: #1b1f24; }
+table { border-collapse: collapse; margin: 1rem 0; }
+td { padding: .25rem 1rem .25rem 0; vertical-align: top; }
+.ref { color: #5b6470; font-size: .85rem; }
+</style>
+</head>
+<body>
+<p class="ref">Reference {{.OfferRef}} · issued {{.IssuedOnDisplay}} · template {{.TemplateVersion}}</p>
+<h1>Offer of employment</h1>
+<p>Dear {{.CandidateName}},</p>
+<p>We are pleased to offer you the position of <strong>{{.Title}}</strong> on the terms below.</p>
+<table>
+<tr><td>Position</td><td>{{.Title}}</td></tr>
+<tr><td>Location</td><td>{{.Location}}</td></tr>
+<tr><td>Reporting to</td><td>{{.ManagerName}}</td></tr>
+<tr><td>Date of joining</td><td>{{.JoiningDateDisplay}}</td></tr>
+<tr><td>Gross salary</td><td>{{.MonthlyGrossINR}} a month ({{.AnnualGrossINR}} a year)</td></tr>
+</table>
+<p>This offer is subject to the company's standard terms of employment and to the verification of the documents you provide before joining.</p>
+<p>Please sign below to accept this offer.</p>
+<p>Signature: ____________________</p>
+</body>
+</html>

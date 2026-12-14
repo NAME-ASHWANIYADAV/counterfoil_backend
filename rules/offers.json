@@ -1,0 +1,8 @@
+{
+  "format": "counterfoil.offers/v1",
+  "note": "Offer letter templates HR changes without a code change. A listed version is fixed: its file's SHA-256 (LF line endings) is pinned here and a changed file is refused at start. New wording is a new version; set current to it. The rendered document's hash is what HR Admin approves under RSV-2.",
+  "current": "offer-v1",
+  "templates": [
+    {"version": "offer-v1", "file": "offer_templates/offer-v1.html", "sha256": "0dc8179c65618af5ce656048ce9b5e956deb08c688d4385ca00e53abd7b10764"}
+  ]
+}

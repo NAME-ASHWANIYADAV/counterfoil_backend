@@ -97,6 +97,8 @@ type App struct {
 	acked    map[string]bool   // task ids acknowledged by their owner
 	joiners  *JoinerRules      // kit rules and eligibility (rules/joiners.json); nil if absent
 	contacts *core.Log         // personal contact details: kept out of receipts
+	offers   *OfferTemplates   // offer letter templates (rules/offers.json); nil if absent
+	docs     DocStore          // rendered documents by hash (out of the receipts)
 
 	hrisSrc     HRISSource      // associate lookups for joiner intake; nil when none
 	joinerQueue []joinerEvent   // joiner events in receipt order (rebuilt on replay)
@@ -177,6 +179,7 @@ func New(cfg Config) (*App, error) {
 		hrisSeen: map[string]bool{}, timers: map[string]*Timer{},
 		acked: map[string]bool{}, hrisApplied: map[string]bool{},
 	}
+	a.docs = DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
 	a.router = NewRouter(a)
 	switch {
 	case cfg.HRISSource != nil:
@@ -259,6 +262,13 @@ func (a *App) loadStatics() error {
 		return fmt.Errorf("escalation: %w", err)
 	}
 	a.esc = esc
+	if _, err := os.Stat(a.rulesFile("offers.json")); err == nil {
+		ot, err := LoadOfferTemplates(a.rulesFile("offers.json"))
+		if err != nil {
+			return fmt.Errorf("offers: %w", err)
+		}
+		a.offers = ot
+	}
 	if _, err := os.Stat(a.rulesFile("joiners.json")); err == nil {
 		jr, err := LoadJoinerRules(a.rulesFile("joiners.json"))
 		if err != nil {

@@ -577,15 +577,30 @@ func (a *App) grantChange(ap *core.Approval, by string) (func(), error) {
 		return nil, fmt.Errorf("REFUSED: the pending address for %s is not the one the correction binds", ap.StepID)
 	}
 	prev := a.offerEmail(c.ID)
+	held := a.contactHeld(c.EmployeeID, c.ID, email)
 	if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email}); err != nil {
 		return nil, fmt.Errorf("the corrected address could not be put on file: %w", err)
 	}
 	return func() {
 		a.contactMu.Lock()
 		defer a.contactMu.Unlock()
-		_ = a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email, Dropped: true})
+		if !held { // never drop a holding the case had before the grant
+			_ = a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email, Dropped: true})
+		}
 		_ = a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: prev})
 	}, nil
+}
+
+// contactHeld reports whether (employee, case) holds an address on file.
+func (a *App) contactHeld(empID, caseID, email string) bool {
+	recs, _ := core.ReadAll[contactRecord](a.contacts.Path())
+	held := false
+	for _, r := range recs {
+		if r.EmployeeID == empID && r.CaseID == caseID && strings.EqualFold(r.PersonalEmail, email) {
+			held = !r.Dropped
+		}
+	}
+	return held
 }
 
 // unwindGrant undoes a grant that could not be completely recorded: the

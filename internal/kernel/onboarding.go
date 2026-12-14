@@ -8,6 +8,7 @@ package kernel
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -275,20 +276,29 @@ func (a *App) upnTaken(upn, empID string) bool {
 // contactOwner returns the employee id holding a personal address in the
 // contacts store, or "".
 func (a *App) contactOwner(email string) string {
+	// Ownership is the set of live (employee, case) records holding the
+	// address: a drop takes back only its own (employee, case) record, and
+	// the address is free only when no live record remains.
 	recs, _ := core.ReadAll[contactRecord](a.contacts.Path())
-	owner := ""
+	type holder struct{ emp, caseID string }
+	var live []holder
 	for _, r := range recs {
 		if !strings.EqualFold(r.PersonalEmail, email) {
 			continue
 		}
+		h := holder{r.EmployeeID, r.CaseID}
+		i := slices.Index(live, h)
 		switch {
-		case r.Dropped && r.EmployeeID == owner:
-			owner = ""
-		case !r.Dropped && owner == "":
-			owner = r.EmployeeID
+		case r.Dropped && i >= 0:
+			live = slices.Delete(live, i, i+1)
+		case !r.Dropped && i < 0:
+			live = append(live, h)
 		}
 	}
-	return owner
+	if len(live) == 0 {
+		return ""
+	}
+	return live[0].emp
 }
 
 // personalEmail reads a joiner's personal address from the contacts store.

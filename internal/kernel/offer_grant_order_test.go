@@ -61,3 +61,34 @@ func TestUnwoundCorrectionAddressOffFile(t *testing.T) {
 		t.Fatal("the unwound correction is still pending")
 	}
 }
+
+// Taking an unwound correction's address back off file never releases it
+// from an employee who holds it through another record: ownership is the
+// set of live (employee, case) records.
+func TestUnwoundCorrectionKeepsOtherHolding(t *testing.T) {
+	e := newHookEnv(t)
+	id, env := e.sent(t)
+	const x = "asha.both@mail.example"
+	// The same candidate already holds x through an earlier offer.
+	if err := e.a.contacts.Append(contactRecord{EmployeeID: "59729", CaseID: "OFFER-59729-0", PersonalEmail: x}); err != nil {
+		t.Fatal(err)
+	}
+	e.admin(t, "/admin/esign/envelopes/"+env+"/status?status=bounced")
+	if err := e.a.CorrectOfferAddress(id, "dev", x); err != nil {
+		t.Fatal(err)
+	}
+	ap := openApproval(e.a, id)
+	undo, err := e.a.grantChange(ap, "meera")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.a.unwindGrant(ap, undo, "test")
+	if owner := e.a.contactOwner(x); owner != "59729" {
+		t.Fatalf("owner %q after the unwind, want 59729 (still held through its earlier offer)", owner)
+	}
+	d := offerDraft()
+	d.AssociateID, d.PersonalEmail = "59731", x
+	if _, err := e.a.StartOffer("dev", d); err == nil {
+		t.Fatal("another candidate's offer took an address someone holds")
+	}
+}

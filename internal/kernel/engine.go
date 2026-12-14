@@ -35,6 +35,7 @@ func (a *App) Tick() {
 	a.runTimers()
 	a.esignSweep()
 	a.flushRefusals()
+	a.runSchedules()
 	for _, c := range a.Cases() {
 		if c.Status != core.CaseOpen {
 			continue
@@ -139,11 +140,11 @@ func (a *App) stepDef(caseID, stepID string) (StepDef, bool) {
 	if !ok {
 		return StepDef{}, false
 	}
-	p, ok := a.PackageByName(c.Package)
+	m, _, ok := a.caseManifest(c)
 	if !ok {
 		return StepDef{}, false
 	}
-	for _, s := range p.Manifest.Steps {
+	for _, s := range m.Steps {
 		if s.ID == base {
 			if instance {
 				s.ID = stepID
@@ -169,8 +170,14 @@ func (a *App) Evaluate(caseID string) {
 	if a.Blocked(caseID) {
 		return
 	}
-	p, ok := a.PackageByName(c.Package)
-	if !ok || !p.Active {
+	// A case runs on the package version it opened with (G5), even once
+	// a newer one is in force or the package is retired; a case that
+	// never had one waits for an active package.
+	m, kept, ok := a.caseManifest(c)
+	if !ok {
+		return
+	}
+	if p, _ := a.PackageByName(c.Package); !kept && (p == nil || !p.Active) {
 		return
 	}
 	if c.Package == "offers" {
@@ -179,7 +186,7 @@ func (a *App) Evaluate(caseID string) {
 			return
 		}
 	}
-	for _, def := range p.Manifest.Steps {
+	for _, def := range m.Steps {
 		st := c.Steps[def.ID]
 		if st == nil || st.Status != core.StepPending || def.Trigger != "" {
 			continue
@@ -187,7 +194,7 @@ func (a *App) Evaluate(caseID string) {
 		// Steps dated from the joining day get a timer as soon as the case
 		// exists, so the plan is on the record before any step runs.
 		due, dated := a.planDOJStep(c, def)
-		if !a.depsMet(c, p, def) {
+		if !a.depsMet(c, m, def) {
 			continue
 		}
 		if def.Requires != "" {
@@ -213,9 +220,9 @@ func (a *App) Evaluate(caseID string) {
 	a.maybeCloseCase(caseID)
 }
 
-func (a *App) depsMet(c *core.Case, p *Package, def StepDef) bool {
+func (a *App) depsMet(c *core.Case, m Manifest, def StepDef) bool {
 	byID := map[string]StepDef{}
-	for _, s := range p.Manifest.Steps {
+	for _, s := range m.Steps {
 		byID[s.ID] = s
 	}
 	for _, dep := range def.DependsOn {
@@ -1082,11 +1089,11 @@ func (a *App) maybeCloseCase(caseID string) {
 	if !ok || c.Status != core.CaseOpen {
 		return
 	}
-	p, _ := a.PackageByName(c.Package)
-	if p == nil {
+	m, _, ok := a.caseManifest(c)
+	if !ok {
 		return
 	}
-	for _, s := range p.Manifest.Steps {
+	for _, s := range m.Steps {
 		if s.ID == "close" || s.Trigger != "" {
 			continue
 		}
@@ -1124,20 +1131,24 @@ func (a *App) maybeCloseCase(caseID string) {
 
 // StepDefs returns the ordered step definitions for a case's package.
 func (a *App) StepDefs(c *core.Case) []StepDef {
-	p, ok := a.PackageByName(c.Package)
+	m, _, ok := a.caseManifest(c)
 	if !ok {
 		return nil
 	}
-	defs := make([]StepDef, len(p.Manifest.Steps))
-	copy(defs, p.Manifest.Steps)
+	defs := make([]StepDef, len(m.Steps))
+	copy(defs, m.Steps)
 	sort.Slice(defs, func(i, j int) bool { return defs[i].N < defs[j].N })
 	return defs
 }
 
 // retentionFor names the retention class of a closed case's records.
 func retentionFor(pkg string) string {
-	if pkg == "offers" {
+	switch pkg {
+	case "offers":
 		return "offer records (policy)"
+	case "exits":
+	default:
+		return pkg + " records (policy)"
 	}
 	return "exit-records, 8 years (policy)"
 }

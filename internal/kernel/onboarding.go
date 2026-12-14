@@ -121,7 +121,7 @@ func (a *App) OpenJoinerCase(in JoinerInput) error {
 	if !ok || !p.Active {
 		return fmt.Errorf("REFUSED: the onboarding package is not active")
 	}
-	if a.joiners == nil {
+	if a.joinerRules() == nil {
 		return fmt.Errorf("no joiner rules loaded (rules/joiners.json)")
 	}
 	if _, exists := a.Case(in.CaseID); exists {
@@ -179,7 +179,7 @@ func (a *App) OpenJoinerCase(in JoinerInput) error {
 		// runs at once, but only after HR Ops confirms.
 		facts["late_joiner"] = true
 	}
-	workday, why := a.calendar.IsWorkingDay(doj)
+	workday, why := a.cal().IsWorkingDay(doj)
 	if !workday {
 		facts["doj_non_working"] = why
 	}
@@ -211,7 +211,7 @@ func (a *App) OpenJoinerCase(in JoinerInput) error {
 			ID: fmt.Sprintf("ID-%04d", a.next("indoubt")), CaseID: c.ID, OwnerRole: "hrops", Open: true,
 			Created: time.Now().UTC(),
 			Reason: fmt.Sprintf("date of joining %s is not a working day in the %s calendar (%s): confirm the date with HR",
-				in.DOJ, a.calendar.Name, why),
+				in.DOJ, a.cal().Name, why),
 		}
 		if err := a.emit(core.Receipt{CaseID: c.ID, Action: "indoubt.opened", ActorType: "system", ActorID: "intake",
 			Data: map[string]any{"item": it, "reason": it.Reason}}); err != nil {
@@ -244,14 +244,14 @@ var ErrJoinerRefused = errors.New("joiner refused")
 // read, the directory's own records are checked; the directory also
 // refuses an address that is taken.
 func (a *App) assignUPN(empID, name string) (string, error) {
-	local := a.joiners.UPNLocal(name)
+	local := a.joinerRules().UPNLocal(name)
 	if local == "" {
 		return "", fmt.Errorf("%w: the name %q gives no usable work address under the naming rule", ErrJoinerRefused, name)
 	}
 	for n := 1; n <= 99; n++ {
-		cand := local + "@" + a.joiners.UPNDomain
+		cand := local + "@" + a.joinerRules().UPNDomain
 		if n > 1 {
-			cand = fmt.Sprintf("%s%d@%s", local, n, a.joiners.UPNDomain)
+			cand = fmt.Sprintf("%s%d@%s", local, n, a.joinerRules().UPNDomain)
 		}
 		if !a.upnTaken(cand, empID) {
 			return cand, nil
@@ -319,10 +319,11 @@ func (a *App) personalEmail(empID string) string {
 // chooses (A9).
 func (a *App) kitRule(c *core.Case) (map[string]any, string) {
 	ct := factStr(c, "contract_type")
-	el, listed := a.joiners.EligibilityFor(ct)
+	jr := a.joinersFor(c.ID) // the kit rules the case opened with
+	el, listed := jr.EligibilityFor(ct)
 	facts := map[string]any{"eligible_kit": el.Kit, "eligible_account": el.Account, "eligibility_listed": listed}
 	var note string
-	switch k, ok := a.joiners.MatchKit(factStr(c, "band"), factStr(c, "l1_unit"), ct); {
+	switch k, ok := jr.MatchKit(factStr(c, "band"), factStr(c, "l1_unit"), ct); {
 	case !el.Kit:
 		facts["kit_proposal"] = "none"
 		note = fmt.Sprintf("contract type %q is not eligible for a kit (rules/joiners.json); HR Ops confirms", ct)
@@ -361,7 +362,7 @@ func (a *App) ConfirmKit(taskID, userID, kitID string) error {
 	if kitID == "" {
 		return fmt.Errorf("no kit rule matched this joiner: choose a kit from the rules")
 	}
-	k, ok := a.joiners.Kit(kitID)
+	k, ok := a.joinersFor(c.ID).Kit(kitID)
 	if !ok {
 		return fmt.Errorf("unknown kit %q (rules/joiners.json)", kitID)
 	}

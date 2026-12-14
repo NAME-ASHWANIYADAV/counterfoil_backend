@@ -50,6 +50,10 @@ func LoadJoinerRules(path string) (*JoinerRules, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseJoinerRules(b, path)
+}
+
+func parseJoinerRules(b []byte, path string) (*JoinerRules, error) {
 	var jr JoinerRules
 	if err := json.Unmarshal(b, &jr); err != nil {
 		return nil, fmt.Errorf("joiners %s: %w", path, err)

@@ -123,8 +123,8 @@ func (a *App) lwdStepReady(c *core.Case, def StepDef) (bool, bool) {
 	due := lwd
 	basis := fmt.Sprintf("on the last working day %s at %s IST (rules/exits.json)", lwd, a.exits.AccessOffAt)
 	if n > 0 {
-		due = fdate(a.calendar.AddWorkingDays(d, n))
-		basis = fmt.Sprintf("%d working day(s) after the last working day %s (%s calendar)", n, lwd, a.calendar.Name)
+		due = fdate(a.cal().AddWorkingDays(d, n))
+		basis = fmt.Sprintf("%d working day(s) after the last working day %s (%s calendar)", n, lwd, a.cal().Name)
 	}
 	_ = a.SetTimer(Timer{ID: stepTimerID(c.ID, def.ID), CaseID: c.ID, StepID: def.ID, Kind: "step", Due: due, Basis: basis})
 	today := fdate(a.today())
@@ -245,7 +245,7 @@ func (a *App) assetDue(c *core.Case, def StepDef) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return fdate(a.calendar.AddWorkingDays(d, a.exits.AssetReturnDueWorkingDays)), true
+	return fdate(a.cal().AddWorkingDays(d, a.exits.AssetReturnDueWorkingDays)), true
 }
 
 // startAssetClock opens the laptop's clock at acceptance. It closes only

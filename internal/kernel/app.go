@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"counterfoil/internal/adapters"
@@ -76,12 +77,23 @@ type App struct {
 	adapters *adapters.Registry
 	faults   map[string]*fault.Injector // by adapter name
 
-	mu          sync.Mutex
-	users       map[string]core.User
-	employees   map[string]core.Employee
-	reserved    []ReservedDef
-	fields      *FieldPolicy      // policy/fields.json, beside the reserved floor
-	personas    map[string]string // user id -> HRIS associate id (rules/personas.json)
+	mu        sync.Mutex
+	users     map[string]core.User
+	employees map[string]core.Employee
+	reserved  []ReservedDef
+	fields    *FieldPolicy      // policy/fields.json, beside the reserved floor
+	personas  map[string]string // user id -> HRIS associate id (rules/personas.json)
+
+	// Change control (change.go): every version of each rule set and
+	// package, the one in force, the stack to roll back to, and the
+	// proposals. Rebuilt from change receipts on replay.
+	versions    map[string][]docVersion
+	activeVer   map[string]int
+	prevActive  map[string][]int
+	changes     map[string]*Change
+	approvers   atomic.Pointer[ApproverRules] // rules/approvers.json (G2)
+	allowlist   atomic.Pointer[Allowlist]     // rules/allowlist.json (O2)
+	schedDone   map[string]bool               // package|date schedules scanned (memory)
 	packages    map[string]*Package
 	cases       map[string]*core.Case
 	approvals   map[string]*core.Approval
@@ -103,18 +115,18 @@ type App struct {
 
 	router *Router
 
-	calendar        *Calendar         // working days (rules/calendar.json)
-	timers          map[string]*Timer // rebuilt from timer receipts on replay
-	timerMu         sync.Mutex        // serialises firing
-	esc             *EscalationRules  // ladder timings (rules/escalation.json)
-	acked           map[string]bool   // task ids acknowledged by their owner
-	joiners         *JoinerRules      // kit rules and eligibility (rules/joiners.json); nil if absent
-	exits           *ExitRules        // exit timings (rules/exits.json; defaults when absent)
-	contacts        *core.Log         // personal contact details: kept out of receipts
-	pendingContacts *core.Log         // requested address corrections, on file only once granted
-	offers          *OfferTemplates   // offer letter templates (rules/offers.json); nil if absent
-	docs            DocStore          // rendered documents by hash (out of the receipts)
-	signed          DocStore          // signed combined PDFs by hash (out of the receipts)
+	calendar        atomic.Pointer[Calendar]        // working days (rules/calendar.json); swapped by a rule change
+	timers          map[string]*Timer               // rebuilt from timer receipts on replay
+	timerMu         sync.Mutex                      // serialises firing
+	esc             atomic.Pointer[EscalationRules] // ladder timings in force (rules/escalation.json)
+	acked           map[string]bool                 // task ids acknowledged by their owner
+	joiners         atomic.Pointer[JoinerRules]     // kit rules and eligibility (rules/joiners.json); nil if absent
+	exits           *ExitRules                      // exit timings (rules/exits.json; defaults when absent)
+	contacts        *core.Log                       // personal contact details: kept out of receipts
+	pendingContacts *core.Log                       // requested address corrections, on file only once granted
+	offers          *OfferTemplates                 // offer letter templates (rules/offers.json); nil if absent
+	docs            DocStore                        // rendered documents by hash (out of the receipts)
+	signed          DocStore                        // signed combined PDFs by hash (out of the receipts)
 
 	hrisSrc     HRISSource      // associate lookups for joiner intake; nil when none
 	joinerQueue []joinerEvent   // joiner events in receipt order (rebuilt on replay)
@@ -145,12 +157,12 @@ type App struct {
 	esignSwept  time.Time            // last sweep (rebuilt from esign.sweep receipts)
 	esignRead   map[string]time.Time // last read per envelope id (rebuilt from esign.envelope.read)
 
-	milestones *MilestoneRules   // rules/milestones.json; nil if absent
-	roster     HRISRoster        // the whole HRIS roster; nil when the HRIS source cannot list it
-	msMu       sync.Mutex        // one milestone run at a time
-	msDays     map[string]*msDay // run state by date (rebuilt from milestone receipts)
-	msKeys     map[string]string // MS ids already handled: sent or skipped (rebuilt)
-	msOptOut   map[string]bool   // "<associate id>|<event type>" opted out (rebuilt)
+	milestones atomic.Pointer[MilestoneRules] // rules/milestones.json; nil if absent
+	roster     HRISRoster                     // the whole HRIS roster; nil when the HRIS source cannot list it
+	msMu       sync.Mutex                     // one milestone run at a time
+	msDays     map[string]*msDay              // run state by date (rebuilt from milestone receipts)
+	msKeys     map[string]string              // MS ids already handled: sent or skipped (rebuilt)
+	msOptOut   map[string]bool                // "<associate id>|<event type>" opted out (rebuilt)
 	// msTemplates holds every version of every greeting, oldest first:
 	// version 1 from rules/milestone_templates.json, later ones from
 	// milestone.template.published receipts.
@@ -233,6 +245,8 @@ func New(cfg Config) (*App, error) {
 		esignSeen: map[string]bool{}, esignRead: map[string]time.Time{},
 		msDays: map[string]*msDay{}, msKeys: map[string]string{}, msOptOut: map[string]bool{},
 		msTemplates: map[string][]MilestoneTemplate{}, stopping: map[string]bool{},
+		versions: map[string][]docVersion{}, activeVer: map[string]int{}, prevActive: map[string][]int{},
+		changes: map[string]*Change{}, schedDone: map[string]bool{},
 	}
 	a.docs = DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
 	a.signed = DocStore{Dir: filepath.Join(cfg.DataDir, "documents", "signed"), Ext: ".pdf"}
@@ -323,12 +337,12 @@ func (a *App) loadStatics() error {
 	if err != nil {
 		return fmt.Errorf("calendar: %w", err)
 	}
-	a.calendar = cal
+	a.calendar.Store(cal)
 	esc, err := LoadEscalation(a.rulesFile("escalation.json"))
 	if err != nil {
 		return fmt.Errorf("escalation: %w", err)
 	}
-	a.esc = esc
+	a.esc.Store(esc)
 	ex, err := LoadExitRules(a.rulesFile("exits.json"))
 	if err != nil {
 		return err
@@ -346,7 +360,7 @@ func (a *App) loadStatics() error {
 		if err != nil {
 			return err
 		}
-		a.milestones = mr
+		a.milestones.Store(mr)
 		tm, err := LoadMilestoneTemplates(a.rulesFile("milestone_templates.json"))
 		if err != nil {
 			return err
@@ -363,7 +377,7 @@ func (a *App) loadStatics() error {
 		if err != nil {
 			return fmt.Errorf("joiners: %w", err)
 		}
-		a.joiners = jr
+		a.joiners.Store(jr)
 	}
 	dirs, err := os.ReadDir(a.cfg.ExtDir)
 	if err != nil {
@@ -379,7 +393,7 @@ func (a *App) loadStatics() error {
 		}
 		a.packages[m.Name] = &Package{Manifest: *m, Dir: filepath.Join(a.cfg.ExtDir, d.Name())}
 	}
-	return nil
+	return a.loadVersions()
 }
 
 // rulesFile is the path of a rule file kept beside the rule pack.
@@ -474,6 +488,7 @@ func (a *App) apply(r core.Receipt) {
 		if cc.Steps == nil {
 			cc.Steps = map[string]*core.StepState{}
 		}
+		a.stampVersions(&cc)
 		a.cases[cc.ID] = &cc
 		a.noteID("case", cc.ID)
 		if cc.Package == "milestones" {
@@ -663,7 +678,10 @@ func (a *App) apply(r core.Receipt) {
 			ID: str(d, "id"), Action: str(d, "action"), Title: str(d, "title"),
 			ApproverRole: str(d, "approver_role"), Floor: false,
 		})
+	case "change.proposed", "change.activated":
+		a.applyChange(r)
 	case "package.activated":
+		a.applyChange(r)
 		if p := a.packages[str(d, "package")]; p != nil {
 			p.Active = true
 			p.Cert = str(d, "certificate")
@@ -922,6 +940,7 @@ func (a *App) TamperNext() bool {
 func cloneCase(c *core.Case) *core.Case {
 	cp := *c
 	cp.Facts = cloneMap(c.Facts)
+	cp.Versions = maps.Clone(c.Versions)
 	if c.Steps != nil {
 		cp.Steps = make(map[string]*core.StepState, len(c.Steps))
 		for k, st := range c.Steps {

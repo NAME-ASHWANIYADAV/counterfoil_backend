@@ -41,30 +41,60 @@ func (e *exitEnv) waitStep(t *testing.T, id string, want core.StepStatus) {
 // manager, RSV-1) accept it with the last working day lwd.
 func newExitEnv(t *testing.T, lwd string, opts ...func(*Config)) *exitEnv {
 	t.Helper()
+	e := openExitEnv(t, lwd, opts...)
+	e.accept(t)
+	return e
+}
+
+// newExitEnvNoAccept opens the resignation on 2026-12-16 and leaves it
+// waiting for the manager's RSV-1 decision.
+func newExitEnvNoAccept(t *testing.T, opts ...func(*Config)) *exitEnv {
+	t.Helper()
+	return openExitEnv(t, "2026-12-18", opts...)
+}
+
+func openExitEnv(t *testing.T, lwd string, opts ...func(*Config)) *exitEnv {
+	t.Helper()
 	e := &exitEnv{clock: &testClock{}, lwd: lwd}
 	e.at(t, "2026-12-16", "10:00")
 	e.a, e.srv = newTestApp(t, append([]func(*Config){func(c *Config) { c.Now = e.clock.Now }}, opts...)...)
-	id, err := e.a.StartResignation(exitEmp, lwd)
+	id, err := e.a.StartResignation(exitEmp, e.lwd)
 	if err != nil {
 		t.Fatalf("StartResignation: %v", err)
 	}
 	e.caseID = id
 	e.waitStep(t, "accept", core.StepWaiting)
+	return e
+}
+
+// accept has Arjun (the manager, RSV-1) accept with the last working day.
+func (e *exitEnv) accept(t *testing.T) {
+	t.Helper()
 	var ap *core.Approval
 	for _, x := range e.a.ApprovalsFor("arjun") {
-		if x.CaseID == id && x.Status == core.ApprovalOpen {
+		if x.CaseID == e.caseID && x.Status == core.ApprovalOpen {
 			ap = x
 		}
 	}
 	if ap == nil {
 		t.Fatal("no RSV-1 approval for the manager")
 	}
-	if err := e.a.DecideApproval(ap.ID, "arjun", "2201", true, map[string]any{"last_working_day": lwd}, "agreed"); err != nil {
+	if err := e.a.DecideApproval(ap.ID, "arjun", "2201", true, map[string]any{"last_working_day": e.lwd}, "agreed"); err != nil {
 		t.Fatalf("accept: %v", err)
 	}
 	e.waitStep(t, "accept", core.StepDone)
 	e.a.Tick()
-	return e
+}
+
+// timer is a copy of the timer with this id, nil when there is none.
+func (e *exitEnv) timer(id string) *Timer {
+	e.a.mu.Lock()
+	defer e.a.mu.Unlock()
+	if tm, ok := e.a.timers[id]; ok {
+		cp := *tm
+		return &cp
+	}
+	return nil
 }
 
 // handover has the manager confirm the handover.

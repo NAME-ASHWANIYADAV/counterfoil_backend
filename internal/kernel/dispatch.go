@@ -322,7 +322,7 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 			// The note to Admin: their mailbox, the row's due date.
 			args["type"] = "admin_seat_card_request"
 			args["name"] = emp.Name
-			args["email"] = a.joiners.AdminSheet.Notify
+			args["email"] = a.joinerRules().AdminSheet.Notify
 			args["due"] = a.seatCardDue(c)
 			break
 		}

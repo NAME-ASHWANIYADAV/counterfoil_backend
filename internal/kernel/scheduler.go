@@ -48,7 +48,7 @@ func (a *App) today() time.Time {
 }
 
 // Calendar is the working-day calendar (rules/calendar.json).
-func (a *App) Calendar() *Calendar { return a.calendar }
+func (a *App) Calendar() *Calendar { return a.cal() }
 
 // SetTimer plans a timer, or re-plans it when its due date changes. Setting
 // a timer that already stands with the same due date is a no-op.

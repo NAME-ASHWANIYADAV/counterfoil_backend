@@ -66,6 +66,9 @@ type Manifest struct {
 	ServiceLine string    `json:"service_line"`
 	Description string    `json:"description"`
 	Steps       []StepDef `json:"steps"`
+	// Schedule, when set, opens a case per person on a date computed from
+	// their record and the rule pack (schedule.go). Data only.
+	Schedule *Schedule `json:"schedule,omitempty"`
 }
 
 type Package struct {

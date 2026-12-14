@@ -183,3 +183,15 @@ func (a *App) renderMilestoneMail(evs []msEvent, celebrant, recipient hris.Assoc
 		"\n\nWith warm wishes,\nThe People team, TBO"
 	return msMail{Subject: subject, Body: body, Versions: strings.Join(vs, ",")}, nil
 }
+
+// MilestoneTemplates is the greeting in force for every event, by key.
+func (a *App) MilestoneTemplates() []MilestoneTemplate {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]MilestoneTemplate, 0, len(a.msTemplates))
+	for _, vs := range a.msTemplates {
+		out = append(out, vs[len(vs)-1])
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}

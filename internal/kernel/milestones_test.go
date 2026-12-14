@@ -462,7 +462,7 @@ func TestC12OnNoticeSentByDefault(t *testing.T) {
 	later.IsOnNotice = true
 	e.roster.recs[later.ID] = later
 	e.mailbox(t, later.WorkEmail, true)
-	e.a.milestones.OnNotice = "skip"
+	e.a.msRules().OnNotice = "skip"
 	run, err = e.a.RunMilestones("dev")
 	if err != nil {
 		t.Fatal(err)
@@ -477,7 +477,7 @@ func TestC12OnNoticeSentByDefault(t *testing.T) {
 func TestC13DayAndMonthOnly(t *testing.T) {
 	e := newMilestoneApp(t, newFakeRoster(), "2026-12-16", "09:30")
 	p := person(t, "90060", "Qadir Quiet", "1990-12-16", "2016-12-16")
-	evs := e.a.milestones.eventsOn(newMSIndex([]hris.Associate{p}), mustDay(t, "2026-12-16"))
+	evs := e.a.msRules().eventsOn(newMSIndex([]hris.Associate{p}), mustDay(t, "2026-12-16"))
 	m, err := e.a.renderMilestoneMail(evs, p, p, e.a.activeTemplateVersions())
 	if err != nil {
 		t.Fatal(err)
@@ -603,7 +603,7 @@ func TestC9ManyEventsOneDigestRateLimited(t *testing.T) {
 	if len(posts) != 1 || strings.Count(str(posts[0], "text"), "\n- ") != 5 {
 		t.Fatalf("digest posts = %v", posts)
 	}
-	gap := time.Minute / time.Duration(e.a.milestones.MailPerMinute)
+	gap := time.Minute / time.Duration(e.a.msRules().MailPerMinute)
 	if len(e.sleeps) != 4 || e.sleeps[0] != gap {
 		t.Fatalf("pauses = %v, want 4 of %v", e.sleeps, gap)
 	}

@@ -38,6 +38,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
     {{end}}
     {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
       <a href="/milestones" {{if eq .Active "milestones"}}class="on"{{end}}><span class="dot"></span>Milestones</a>
+      <a href="/rules" {{if eq .Active "rules"}}class="on"{{end}}><span class="dot"></span>Rules</a>
     {{end}}
     {{if or (eq .User.Role "hrops") (eq .User.Role "payroll") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
       <a href="/indoubt" {{if eq .Active "indoubt"}}class="on"{{end}}><span class="dot"></span>In doubt</a>

@@ -71,6 +71,12 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /clearance", s.clearancePage)
 	m.HandleFunc("GET /milestones", s.milestonesPage)
 	m.HandleFunc("POST /milestones/run", s.milestonesRun)
+	m.HandleFunc("GET /rules", s.rulesPage)
+	m.HandleFunc("POST /rules/propose", s.rulesPropose)
+	m.HandleFunc("POST /rules/confirm", s.rulesConfirm)
+	m.HandleFunc("POST /rules/rollback", s.rulesRollback)
+	m.HandleFunc("POST /rules/template", s.rulesTemplate)
+	m.HandleFunc("POST /rules/optout", s.rulesOptOut)
 	m.HandleFunc("GET /settlement/{id}", s.settlementPage)
 	m.HandleFunc("GET /doctrine", s.doctrinePage)
 

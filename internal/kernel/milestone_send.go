@@ -160,7 +160,7 @@ func (a *App) deliver(d string, celebrant, recipient hris.Associate, evs []msEve
 // paceMail holds mails to the configured rate (C9).
 func (a *App) paceMail(run *MilestoneRun) {
 	if run.mails > 0 {
-		gap := time.Minute / time.Duration(a.milestones.MailPerMinute)
+		gap := time.Minute / time.Duration(a.msRules().MailPerMinute)
 		if a.cfg.Sleep != nil {
 			a.cfg.Sleep(gap)
 		} else {
@@ -193,7 +193,7 @@ func digestCaseID(d string) string { return "MS-DIGEST-" + d }
 // Monday's includes the weekend (C8). It names people and the day and
 // month, never an age.
 func (a *App) postDigest(day time.Time, names map[string]string, run *MilestoneRun) {
-	if ok, _ := a.calendar.IsWorkingDay(day); !ok {
+	if ok, _ := a.cal().IsWorkingDay(day); !ok {
 		return
 	}
 	d := fdate(day)
@@ -202,7 +202,7 @@ func (a *App) postDigest(day time.Time, names map[string]string, run *MilestoneR
 		run.Digest = id
 		return
 	}
-	from := fdate(a.calendar.SubWorkingDays(day, 1))
+	from := fdate(a.cal().SubWorkingDays(day, 1))
 	a.mu.Lock()
 	var items []msDigestItem
 	for _, it := range a.msDigest {
@@ -232,10 +232,10 @@ func (a *App) postDigest(day time.Time, names map[string]string, run *MilestoneR
 		return
 	}
 	head := "Celebrations at TBO today, " + day.Format("Monday 2 January") + ":"
-	if first := a.calendar.SubWorkingDays(day, 1).AddDate(0, 0, 1); fdate(first) != d {
+	if first := a.cal().SubWorkingDays(day, 1).AddDate(0, 0, 1); fdate(first) != d {
 		head = fmt.Sprintf("Celebrations at TBO, %s to %s:", first.Format("Monday 2 January"), day.Format("Monday 2 January"))
 	}
-	if err := a.msOut.Append(msOutRecord{CaseID: id, Channel: a.milestones.DigestChannel, Date: d,
+	if err := a.msOut.Append(msOutRecord{CaseID: id, Channel: a.msRules().DigestChannel, Date: d,
 		Text: head + "\n" + strings.Join(lines, "\n")}); err != nil {
 		return
 	}

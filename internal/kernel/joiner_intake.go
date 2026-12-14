@@ -156,11 +156,11 @@ func (a *App) applyDOJChange(ev joinerEvent) bool {
 	today := a.today()
 	facts := map[string]any{"joining_date": newDOJ, "previous_joining_date": factStr(c, "joining_date"),
 		"late_joiner": nd.Before(today), "urgent": false}
-	urgent := !nd.Before(today) && a.calendar.WorkingDaysBetween(today, nd) <= a.joiners.UrgentWithin
+	urgent := !nd.Before(today) && a.cal().WorkingDaysBetween(today, nd) <= a.joinerRules().UrgentWithin
 	if urgent {
 		facts["urgent"] = true
 	}
-	workday, why := a.calendar.IsWorkingDay(nd)
+	workday, why := a.cal().IsWorkingDay(nd)
 	if !workday {
 		facts["doj_non_working"] = why
 	} else {
@@ -186,7 +186,7 @@ func (a *App) applyDOJChange(ev joinerEvent) bool {
 	}
 	if urgent {
 		_ = a.emit(core.Receipt{CaseID: c.ID, Action: "joiner.urgent", ActorType: "system", ActorID: "intake",
-			Data: map[string]any{"joining_date": newDOJ, "within_working_days": a.joiners.UrgentWithin,
+			Data: map[string]any{"joining_date": newDOJ, "within_working_days": a.joinerRules().UrgentWithin,
 				"note": "new date of joining is close: due steps run at once"}})
 	}
 	if !workday {
@@ -194,7 +194,7 @@ func (a *App) applyDOJChange(ev joinerEvent) bool {
 			ID: fmt.Sprintf("ID-%04d", a.next("indoubt")), CaseID: c.ID, OwnerRole: "hrops", Open: true,
 			Created: time.Now().UTC(),
 			Reason: fmt.Sprintf("new date of joining %s is not a working day in the %s calendar (%s): confirm the date with HR",
-				newDOJ, a.calendar.Name, why),
+				newDOJ, a.cal().Name, why),
 		}
 		_ = a.emit(core.Receipt{CaseID: c.ID, Action: "indoubt.opened", ActorType: "system", ActorID: "intake",
 			Data: map[string]any{"item": it, "reason": it.Reason}})
@@ -343,8 +343,8 @@ func (a *App) dojDue(doj string, n int) (string, string, error) {
 	if n == 0 {
 		return doj, "on the date of joining " + doj, nil
 	}
-	return fdate(a.calendar.SubWorkingDays(d, n)),
-		fmt.Sprintf("%d working days before the date of joining %s (%s calendar)", n, doj, a.calendar.Name), nil
+	return fdate(a.cal().SubWorkingDays(d, n)),
+		fmt.Sprintf("%d working days before the date of joining %s (%s calendar)", n, doj, a.cal().Name), nil
 }
 
 // planDOJStep makes sure a pending DOJ-dated step has its timer at the

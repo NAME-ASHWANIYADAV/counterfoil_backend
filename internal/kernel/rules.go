@@ -40,6 +40,10 @@ type RulePack struct {
 	LeaveEncashment struct {
 		Cite string `json:"cite"`
 	} `json:"leave_encashment"`
+	Probation struct {
+		Months int    `json:"months"`
+		Cite   string `json:"cite"`
+	} `json:"probation"`
 	Holidays map[string]string `json:"holidays"` // YYYY-MM-DD -> name (sample calendar)
 	QA       []QAEntry         `json:"qa"`
 }

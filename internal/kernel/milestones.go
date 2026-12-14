@@ -74,7 +74,12 @@ func LoadMilestoneRules(path string) (*MilestoneRules, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseMilestoneRules(b, path)
+}
+
+func parseMilestoneRules(b []byte, path string) (*MilestoneRules, error) {
 	var r MilestoneRules
+	var err error
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, fmt.Errorf("milestones %s: %w", path, err)
 	}
@@ -419,7 +424,7 @@ func (a *App) StartMilestoneRun(userID string) error {
 // msPrecheck is what refuses a run before it starts: no rules, the package
 // inactive, the day closed, or its catch-up window over.
 func (a *App) msPrecheck() (string, error) {
-	if a.milestones == nil {
+	if a.msRules() == nil {
 		return "", fmt.Errorf("no milestone rules (rules/milestones.json)")
 	}
 	if p, ok := a.PackageByName("milestones"); !ok || !p.Active {
@@ -428,10 +433,10 @@ func (a *App) msPrecheck() (string, error) {
 	day, minute := a.msClock()
 	d := fdate(day)
 	if st := a.msDayState(d); st.Closed {
-		return d, fmt.Errorf("REFUSED: the milestone run for %s is closed (catch-up ended at %s IST)", d, a.milestones.CatchUpUntil)
+		return d, fmt.Errorf("REFUSED: the milestone run for %s is closed (catch-up ended at %s IST)", d, a.msRules().CatchUpUntil)
 	}
-	if minute > a.milestones.until {
-		return d, fmt.Errorf("REFUSED: the catch-up window for %s ended at %s IST", d, a.milestones.CatchUpUntil)
+	if minute > a.msRules().until {
+		return d, fmt.Errorf("REFUSED: the catch-up window for %s ended at %s IST", d, a.msRules().CatchUpUntil)
 	}
 	return d, nil
 }
@@ -468,7 +473,7 @@ func (a *App) runMilestonesLocked(actor, trigger string) (MilestoneRun, error) {
 		Data: map[string]any{"date": d, "trigger": trigger, "roster": len(roster), "template_versions": run.Versions}}); err != nil {
 		return run, err
 	}
-	run.Reported = a.milestones.missingDates(roster)
+	run.Reported = a.msRules().missingDates(roster)
 	evs := a.dueOn(ix, day)
 	run.Due = eventIDs(evs)
 	for _, g := range a.groupEvents(evs, &run) {
@@ -561,7 +566,7 @@ func (a *App) sendGroup(d string, g *msGroup, run *MilestoneRun) {
 		run.Deferred = append(run.Deferred, ids...)
 		return
 	}
-	if why := a.milestones.ineligible(as, a.today()); why != "" {
+	if why := a.msRules().ineligible(as, a.today()); why != "" {
 		a.skipMilestones(d, g.AssociateID, ids, why, run)
 		return
 	}
@@ -608,15 +613,15 @@ func (a *App) sendGroup(d string, g *msGroup, run *MilestoneRun) {
 // dueOn is what a day's run handles: the day's own milestones, or, when
 // mail waits for working days, every day's since the last working day.
 func (a *App) dueOn(ix msIndex, day time.Time) []msEvent {
-	if a.milestones.MailOn == "every_day" {
-		return a.milestones.eventsOn(ix, day)
+	if a.msRules().MailOn == "every_day" {
+		return a.msRules().eventsOn(ix, day)
 	}
-	if ok, _ := a.calendar.IsWorkingDay(day); !ok {
+	if ok, _ := a.cal().IsWorkingDay(day); !ok {
 		return nil
 	}
 	var out []msEvent
-	for x := a.calendar.SubWorkingDays(day, 1).AddDate(0, 0, 1); !x.After(day); x = x.AddDate(0, 0, 1) {
-		out = append(out, a.milestones.eventsOn(ix, x)...)
+	for x := a.cal().SubWorkingDays(day, 1).AddDate(0, 0, 1); !x.After(day); x = x.AddDate(0, 0, 1) {
+		out = append(out, a.msRules().eventsOn(ix, x)...)
 	}
 	return out
 }
@@ -703,7 +708,7 @@ func (a *App) SetMilestoneOptOut(userID, assocID, eventType string, optOut bool)
 // milestoneScheduler runs milestoneTick on its own loop, so a long day's
 // paced mails (C9) never hold the engine tick.
 func (a *App) milestoneScheduler() {
-	if a.milestones == nil || a.roster == nil {
+	if a.msRules() == nil || a.roster == nil {
 		return
 	}
 	t := time.NewTicker(15 * time.Second)
@@ -715,13 +720,13 @@ func (a *App) milestoneScheduler() {
 // milestoneTick is the scheduler: it closes the days whose window has
 // passed, then runs today's scan once it is due and not yet done.
 func (a *App) milestoneTick() {
-	if a.milestones == nil || a.roster == nil {
+	if a.msRules() == nil || a.roster == nil {
 		return
 	}
 	day, minute := a.msClock()
 	a.closeMissedDays(day, minute)
 	st := a.msDayState(fdate(day))
-	if st.Completed || st.Closed || minute < a.milestones.runAt || minute > a.milestones.until {
+	if st.Completed || st.Closed || minute < a.msRules().runAt || minute > a.msRules().until {
 		return
 	}
 	if st.Deferrals > 0 && a.now().Before(st.DeferredAt.Add(msBackoff(st.Deferrals))) {
@@ -759,7 +764,7 @@ func (a *App) closeMissedDays(day time.Time, minute int) {
 	var roster []hris.Associate
 	var ix msIndex
 	for x := from; !x.After(day); x = x.AddDate(0, 0, 1) {
-		if x.Equal(day) && minute <= a.milestones.until {
+		if x.Equal(day) && minute <= a.msRules().until {
 			break
 		}
 		st := a.msDayState(fdate(x))
@@ -781,7 +786,7 @@ func (a *App) closeMissedDays(day time.Time, minute int) {
 		}
 		_ = a.emit(core.Receipt{Action: "milestone.day.closed", ActorType: "system", ActorID: "scheduler",
 			Data: map[string]any{"date": fdate(x), "not_sent": notSent,
-				"reason": fmt.Sprintf("the run for %s did not complete by %s IST; its milestones are skipped", fdate(x), a.milestones.CatchUpUntil)}})
+				"reason": fmt.Sprintf("the run for %s did not complete by %s IST; its milestones are skipped", fdate(x), a.msRules().CatchUpUntil)}})
 	}
 }
 

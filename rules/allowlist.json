@@ -1,0 +1,6 @@
+{
+  "format": "counterfoil.allowlist/v1",
+  "note": "O2: the demo's recipient allowlist. Dummy addresses are .example and undeliverable; a demo mail may go only to these mailboxes or domains. HR edits this in the rule editor; two people activate it.",
+  "mailboxes": ["demo.team@corp.example"],
+  "domains": ["corp.example"]
+}

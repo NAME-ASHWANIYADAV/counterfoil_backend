@@ -1,0 +1,78 @@
+{{define "rules"}}{{template "head" .}}
+<div class="topbar"><h1>Rule editor</h1>
+  <span class="crumb">HR changes rules without code: each edit is a new version, checked and dry-run, proposed by one person and confirmed by another (HR Admin) with their PIN. New cases take it; running cases keep theirs.</span></div>
+<main id="main">{{template "rules-main" .}}</main>
+{{template "foot" .}}{{end}}
+
+{{define "rules-main"}}
+{{$d := .Data}}{{$u := .User}}
+{{$edit := or (eq $u.Role "hrops") (eq $u.Role "hradmin")}}
+<div class="stack">
+  <div class="card tight">
+    <div class="hd"><h2>Changes</h2><span class="note">newest first; every one is receipted</span></div>
+    <table class="t"><tr><th>Change</th><th>What</th><th>Diff</th><th>Dry run</th><th>State</th></tr>
+    {{range $d.Changes}}
+      <tr><td class="mono">{{.ID}}<div class="note">by {{.Maker}}{{if .Checker}}, confirmed by {{.Checker}}{{end}}</div><span class="hash" title="{{.Hash}}">{{short .Hash}}</span></td>
+        <td>{{.Kind}} <b>{{.Target}}</b> v{{.Version}}{{if .RollbackTo}} <span class="note">(rollback to v{{.RollbackTo}})</span>{{end}}{{if .Retire}} <span class="note">(retire)</span>{{end}}</td>
+        <td class="mono" style="font-size:11px">{{range .Diff}}{{.}}<br>{{end}}</td>
+        <td style="font-size:12px">{{range .DryRun}}{{.}}<br>{{end}}</td>
+        <td>{{.Status}}
+          {{if eq .Status "proposed"}}
+            {{if eq $u.ID .Maker}}<div class="note">waiting for a second person</div>
+            {{else if eq $u.Role "hradmin"}}
+            <form method="post" action="/rules/confirm"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="hash" value="{{.Hash}}">
+              <input type="password" name="pin" placeholder="PIN" size="5" required> <button class="btn sm">Confirm this hash</button></form>
+            {{else}}<div class="note">waiting for HR Admin</div>{{end}}
+          {{end}}</td></tr>
+    {{end}}
+    </table>
+  </div>
+
+  {{range $d.Sets}}{{template "rules-doc" (slicedoc . $edit)}}{{end}}
+  {{range $d.Packages}}{{template "rules-doc" (slicedoc . $edit)}}{{end}}
+
+  {{if $edit}}
+  <div class="card">
+    <div class="hd"><h2>New package</h2><span class="note">a workflow as data: <code>cfoil check</code> runs on it before it can be proposed</span></div>
+    <div class="bd"><form method="post" action="/rules/propose"><input type="hidden" name="kind" value="package">
+      <textarea name="doc" rows="10" style="width:100%;font-family:monospace;font-size:12px" placeholder='{"format": "counterfoil.package/v1", "name": "...", "steps": [...]}'></textarea>
+      <button class="btn">Check and propose</button></form></div>
+  </div>
+  {{end}}
+
+  <div class="card tight">
+    <div class="hd"><h2>Greetings</h2><span class="note">day and month only; a published version is in force for the next day's run</span></div>
+    <table class="t"><tr><th>Event</th><th>Version</th><th>Subject and line</th></tr>
+    {{range $d.Templates}}<tr><td class="mono">{{.Key}}</td><td>v{{.Version}}</td><td><b>{{.Subject}}</b><div class="note">{{.Line}}</div>
+      {{if $edit}}<form method="post" action="/rules/template"><input type="hidden" name="key" value="{{.Key}}">
+        <input name="subject" value="{{.Subject}}" size="40"> <input name="line" value="{{.Line}}" size="60"> <button class="btn sm">Publish a new version</button></form>{{end}}</td></tr>{{end}}
+    </table>
+  </div>
+  {{if $edit}}
+  <div class="card">
+    <div class="hd"><h2>Milestone opt-out</h2></div>
+    <div class="bd"><form method="post" action="/rules/optout">
+      <input name="associate_id" placeholder="associate id" required>
+      <select name="event_type"><option value="birthday">birthday</option><option value="work_anniversary">work anniversary</option></select>
+      <select name="opt_out"><option value="1">opt out</option><option value="0">opt back in</option></select>
+      <button class="btn sm">Record</button></form></div>
+  </div>
+  {{end}}
+</div>
+{{end}}
+
+{{define "rules-doc"}}{{$s := .S}}
+<div class="card">
+  <div class="hd"><h2>{{$s.Kind}}: {{$s.Target}}</h2>
+    <span class="note">{{if $s.Version}}version {{$s.Version}} in force{{else}}not in force{{end}} · versions {{range $s.Versions}}v{{.}} {{end}}</span></div>
+  <div class="bd">
+    {{if .Edit}}
+    <form method="post" action="/rules/propose"><input type="hidden" name="kind" value="{{$s.Kind}}"><input type="hidden" name="target" value="{{$s.Target}}">
+      <textarea name="doc" rows="8" style="width:100%;font-family:monospace;font-size:12px">{{$s.Doc}}</textarea>
+      <button class="btn sm">Check, dry-run and propose</button></form>
+    {{if $s.Version}}<form method="post" action="/rules/rollback" style="margin-top:6px"><input type="hidden" name="kind" value="{{$s.Kind}}"><input type="hidden" name="target" value="{{$s.Target}}">
+      <button class="btn sm">Propose a rollback</button></form>{{end}}
+    {{else}}<pre style="font-size:11px;white-space:pre-wrap">{{$s.Doc}}</pre>{{end}}
+  </div>
+</div>
+{{end}}

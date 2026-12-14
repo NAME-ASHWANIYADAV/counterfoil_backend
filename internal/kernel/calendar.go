@@ -25,13 +25,20 @@ type Calendar struct {
 // LoadCalendar reads a calendar file. A missing file gives the default:
 // Saturday and Sunday off, no holidays. A malformed file is an error.
 func LoadCalendar(path string) (*Calendar, error) {
-	c := &Calendar{Name: "default (weekends only)"}
 	b, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		b = nil
 	case err != nil:
 		return nil, err
-	default:
+	}
+	return parseCalendar(b, path)
+}
+
+// parseCalendar checks a calendar; nil gives the default.
+func parseCalendar(b []byte, path string) (*Calendar, error) {
+	c := &Calendar{Name: "default (weekends only)"}
+	if b != nil {
 		if err := json.Unmarshal(b, c); err != nil {
 			return nil, fmt.Errorf("calendar %s: %w", path, err)
 		}

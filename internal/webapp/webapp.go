@@ -68,6 +68,7 @@ func New(app *kernel.App) (*Server, error) {
 		},
 		"lower":    strings.ToLower,
 		"slicestr": func(ss ...string) []string { return ss },
+		"slicedoc": func(s any, edit bool) map[string]any { return map[string]any{"S": s, "Edit": edit} },
 	}
 	t, err := template.New("").Funcs(funcs).ParseFS(tmplFS, "templates/*.tmpl")
 	if err != nil {

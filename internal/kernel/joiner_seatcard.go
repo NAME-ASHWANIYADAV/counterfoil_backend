@@ -21,7 +21,7 @@ import (
 // seatCardDue is the date Admin's row falls due: due_working_days_before_doj
 // working days before the case's DOJ.
 func (a *App) seatCardDue(c *core.Case) string {
-	due, _, err := a.dojDue(factStr(c, "joining_date"), a.joiners.AdminSheet.DueBefore)
+	due, _, err := a.dojDue(factStr(c, "joining_date"), a.joinerRules().AdminSheet.DueBefore)
 	if err != nil {
 		return ""
 	}

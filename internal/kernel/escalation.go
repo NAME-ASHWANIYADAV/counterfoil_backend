@@ -34,13 +34,20 @@ type EscalationRules struct {
 // LoadEscalation reads the ladder timings. A missing file gives the spec
 // defaults (1, 2, 3 working days; the HR administrator as fallback head).
 func LoadEscalation(path string) (*EscalationRules, error) {
-	e := &EscalationRules{}
 	b, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		b = nil
 	case err != nil:
 		return nil, err
-	default:
+	}
+	return parseEscalation(b, path)
+}
+
+// parseEscalation checks ladder timings; nil gives the defaults.
+func parseEscalation(b []byte, path string) (*EscalationRules, error) {
+	e := &EscalationRules{}
+	if b != nil {
 		if err := json.Unmarshal(b, e); err != nil {
 			return nil, fmt.Errorf("escalation %s: %w", path, err)
 		}
@@ -59,7 +66,7 @@ func LoadEscalation(path string) (*EscalationRules, error) {
 }
 
 // Escalation returns the ladder timings in force.
-func (a *App) Escalation() *EscalationRules { return a.esc }
+func (a *App) Escalation() *EscalationRules { return a.ladder() }
 
 var ladderRungs = []string{"reminder", "head", "board"}
 
@@ -70,13 +77,14 @@ func (a *App) startEscalation(t core.Task) { a.startEscalationFrom(t, a.today())
 
 // startEscalationFrom plans (or re-plans) the ladder counted from day T.
 func (a *App) startEscalationFrom(t core.Task, today time.Time) {
-	after := map[string]int{"reminder": a.esc.ReminderAfter, "head": a.esc.HeadAfter, "board": a.esc.BoardAfter}
+	esc := a.escFor(t.CaseID) // the ladder the case opened with
+	after := map[string]int{"reminder": esc.ReminderAfter, "head": esc.HeadAfter, "board": esc.BoardAfter}
 	for _, rung := range ladderRungs {
 		n := after[rung]
 		_ = a.SetTimer(Timer{
 			ID: ladderTimerID(t.ID, rung), CaseID: t.CaseID, StepID: t.StepID, TaskID: t.ID,
-			Kind: "escalation." + rung, Due: fdate(a.calendar.AddWorkingDays(today, n)),
-			Basis: fmt.Sprintf("T+%d working days from %s (%s calendar)", n, fdate(today), a.calendar.Name),
+			Kind: "escalation." + rung, Due: fdate(a.cal().AddWorkingDays(today, n)),
+			Basis: fmt.Sprintf("T+%d working days from %s (%s calendar)", n, fdate(today), a.cal().Name),
 		})
 	}
 }
@@ -121,7 +129,7 @@ func (a *App) headOf(userID string) (string, string) {
 			return e.ManagerID, "reporting line (no sign-in on file)"
 		}
 	}
-	return a.taskOwner(core.Task{Role: a.esc.HeadFallbackRole}), "no head on file: fallback role " + a.esc.HeadFallbackRole
+	return a.taskOwner(core.Task{Role: a.ladder().HeadFallbackRole}), "no head on file: fallback role " + a.ladder().HeadFallbackRole
 }
 
 // escalate runs one fired rung. A task that is closed or acknowledged has
@@ -162,7 +170,7 @@ func (a *App) escalate(tm Timer) {
 		ID: fmt.Sprintf("ID-%04d", a.next("indoubt")), CaseID: t.CaseID, OwnerRole: "hrops", Open: true,
 		Created: time.Now().UTC(),
 		Reason: fmt.Sprintf("task %s (%s) owned by %s has had no acknowledgement for %d working days; decide who acts",
-			t.ID, t.Title, a.userName(owner), a.esc.BoardAfter),
+			t.ID, t.Title, a.userName(owner), a.escFor(t.CaseID).BoardAfter),
 	}
 	_ = a.emit(core.Receipt{
 		CaseID: t.CaseID, Action: "indoubt.opened", ActorType: "system", ActorID: "escalation",

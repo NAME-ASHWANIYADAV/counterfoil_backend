@@ -89,6 +89,9 @@ type Case struct {
 	Facts        map[string]any        `json:"facts,omitempty"` // rule outputs, reconciliation results
 	Steps        map[string]*StepState `json:"steps"`
 	Sealed       bool                  `json:"sealed,omitempty"` // disclosure routed to ICC, text sealed
+	// Versions are the rule sets and package version the case keeps,
+	// stamped when it opened (D1, G5): rule set or "package" -> version.
+	Versions map[string]int `json:"versions,omitempty"`
 }
 
 // ---------------------------------------------------------------- approvals & mandates

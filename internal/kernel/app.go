@@ -131,6 +131,11 @@ type App struct {
 	refusedLeft int                  // refusals in that window not yet receipted
 	esignSwept  time.Time            // last sweep (rebuilt from esign.sweep receipts)
 	esignRead   map[string]time.Time // last read per envelope id (rebuilt from esign.envelope.read)
+
+	milestones *MilestoneRules   // rules/milestones.json; nil if absent
+	roster     HRISRoster        // the whole HRIS roster; nil when the HRIS source cannot list it
+	msMu       sync.Mutex        // one milestone run at a time
+	msDays     map[string]*msDay // run state by date (rebuilt from milestone receipts)
 }
 
 type ChatMsg struct {
@@ -201,6 +206,7 @@ func New(cfg Config) (*App, error) {
 		hrisSeen: map[string]bool{}, timers: map[string]*Timer{},
 		acked: map[string]bool{}, hrisApplied: map[string]bool{},
 		esignSeen: map[string]bool{}, esignRead: map[string]time.Time{},
+		msDays: map[string]*msDay{},
 	}
 	a.docs = DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
 	a.signed = DocStore{Dir: filepath.Join(cfg.DataDir, "documents", "signed"), Ext: ".pdf"}
@@ -210,6 +216,9 @@ func New(cfg Config) (*App, error) {
 		a.hrisSrc = cfg.HRISSource
 	case cfg.HRISURL != "":
 		a.hrisSrc = hris.NewClient(cfg.HRISURL, cfg.HRISKey, nil)
+	}
+	if r, ok := a.hrisSrc.(HRISRoster); ok {
+		a.roster = r
 	}
 
 	if err := a.loadStatics(); err != nil {
@@ -292,6 +301,13 @@ func (a *App) loadStatics() error {
 			return fmt.Errorf("offers: %w", err)
 		}
 		a.offers = ot
+	}
+	if _, err := os.Stat(a.rulesFile("milestones.json")); err == nil {
+		mr, err := LoadMilestoneRules(a.rulesFile("milestones.json"))
+		if err != nil {
+			return err
+		}
+		a.milestones = mr
 	}
 	if _, err := os.Stat(a.rulesFile("joiners.json")); err == nil {
 		jr, err := LoadJoinerRules(a.rulesFile("joiners.json"))
@@ -600,6 +616,8 @@ func (a *App) apply(r core.Receipt) {
 	case "canary.run":
 		id := str(d, "id")
 		a.canary[id] = d
+	case "milestone.run.started", "milestone.run.completed", "milestone.day.closed":
+		a.applyMilestone(r)
 	case "model.call":
 		a.modelCalls++
 		if t, ok := d["tokens"].(float64); ok {

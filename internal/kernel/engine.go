@@ -34,6 +34,7 @@ func (a *App) Tick() {
 	a.runTimers()
 	a.esignSweep()
 	a.flushRefusals()
+	a.milestoneTick()
 	for _, c := range a.Cases() {
 		if c.Status != core.CaseOpen {
 			continue

@@ -1,0 +1,10 @@
+{
+  "format": "counterfoil.milestones/v1",
+  "note": "Journey C. The daily scan runs at run_at (IST) over Active employees; a scan missed at that time still runs until catch_up_until the same day, and after that the day is skipped with a receipt. HR changes these rules here, not in code.",
+  "run_at": "09:00",
+  "catch_up_until": "23:59",
+  "events": [
+    {"type": "birthday"},
+    {"type": "work_anniversary"}
+  ]
+}

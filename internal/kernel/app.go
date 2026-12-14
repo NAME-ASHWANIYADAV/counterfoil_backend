@@ -105,6 +105,12 @@ type App struct {
 	hrisHeld    []intake.Event  // held by the circuit breaker (memory; guarded by mu)
 	ingestMu    sync.Mutex
 	hrisPoller  *intake.Poller
+
+	// Intents a goroutine is dispatching or reconciling right now, so the
+	// tick reconciler never works on an intent beside its own dispatch.
+	inflightMu sync.Mutex
+	inflight   map[string]bool
+	reconTried map[string]time.Time // last tick reconciliation per intent key
 }
 
 type ChatMsg struct {

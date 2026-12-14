@@ -29,6 +29,7 @@ func (a *App) Start() {
 
 // Tick fires due timers, advances every open case and refreshes the clocks.
 func (a *App) Tick() {
+	a.reconcileStale()
 	a.processJoinerEvents()
 	a.runTimers()
 	for _, c := range a.Cases() {
@@ -52,9 +53,78 @@ func (a *App) Tick() {
 func (a *App) ReconcilePending() {
 	for _, in := range a.ledger.Pending() {
 		if def, ok := a.stepDef(in.CaseID, in.StepID); ok && def.Effect != nil {
+			if !a.claimIntent(in.Key) {
+				continue // its own dispatch is working on it
+			}
 			a.reconcileIntent(in, def)
+			a.releaseIntent(in.Key)
 		}
 	}
+}
+
+// reconcileStale is the tick's reconciler: one PENDING intent per tick,
+// older than the settle window and not held by its own dispatch, the one
+// least recently tried first. A write left PENDING (a timeout, a target
+// that could not be read) is settled without waiting for a restart.
+func (a *App) reconcileStale() {
+	var pick core.Intent
+	var pickTried time.Time
+	found := false
+	a.inflightMu.Lock()
+	for _, in := range a.ledger.Pending() {
+		if time.Since(in.Updated) <= a.cfg.SettleWait || a.inflight[in.Key] {
+			continue
+		}
+		tried := a.reconTried[in.Key]
+		if !tried.IsZero() && time.Since(tried) <= a.cfg.SettleWait {
+			continue
+		}
+		if !found || tried.Before(pickTried) {
+			pick, pickTried, found = in, tried, true
+		}
+	}
+	a.inflightMu.Unlock()
+	if !found {
+		return
+	}
+	def, ok := a.stepDef(pick.CaseID, pick.StepID)
+	if !ok || def.Effect == nil || !a.claimIntent(pick.Key) {
+		return
+	}
+	defer a.releaseIntent(pick.Key)
+	a.inflightMu.Lock()
+	if a.reconTried == nil {
+		a.reconTried = map[string]time.Time{}
+	}
+	a.reconTried[pick.Key] = time.Now()
+	a.inflightMu.Unlock()
+	// Re-read under the claim: the dispatch may have settled it meanwhile.
+	in, ok := a.ledger.Get(pick.Key)
+	if !ok || in.State != core.IntentPending {
+		return
+	}
+	a.reconcileIntent(in, def)
+}
+
+// claimIntent marks an intent as being worked on; false when another
+// goroutine already holds it.
+func (a *App) claimIntent(key string) bool {
+	a.inflightMu.Lock()
+	defer a.inflightMu.Unlock()
+	if a.inflight == nil {
+		a.inflight = map[string]bool{}
+	}
+	if a.inflight[key] {
+		return false
+	}
+	a.inflight[key] = true
+	return true
+}
+
+func (a *App) releaseIntent(key string) {
+	a.inflightMu.Lock()
+	defer a.inflightMu.Unlock()
+	delete(a.inflight, key)
 }
 
 // stepDef resolves a step id, including an instance "<id>@<value>" of a

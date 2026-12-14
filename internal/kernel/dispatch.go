@@ -93,6 +93,12 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 	}
 
 	key := core.IntentKey(c.ID, def.ID, e.Action, spec.IdentityArgs(args))
+	// Hold the intent for the whole dispatch: the tick reconciler (and a
+	// second dispatch of the same step) leaves it alone until it settles.
+	if !a.claimIntent(key) {
+		return
+	}
+	defer a.releaseIntent(key)
 	in, began, err := a.ledger.Begin(core.Intent{
 		Key: key, CaseID: c.ID, StepID: def.ID, Action: e.Action, Target: ad.Name(),
 		Args: args, MandateID: mandateID,

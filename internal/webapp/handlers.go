@@ -93,7 +93,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		Head  string
 	}
 	users := s.app.Users()
-	order := map[string]int{"leaver": 0, "manager": 1, "payroll": 2, "hrops": 3, "hradmin": 4, "auditor": 5}
+	order := map[string]int{"leaver": 0, "manager": 1, "payroll": 2, "hrops": 3, "hradmin": 4, "auditor": 5, "admin": 6}
 	sort.SliceStable(users, func(i, j int) bool { return order[users[i].Role] < order[users[j].Role] })
 	v := vm{Users: users}
 	// The ledger, live: the login proves the product before anyone signs
@@ -393,8 +393,16 @@ type workVM struct {
 	Decisions []decisionRow
 }
 
+// Roles named in spec §6, per surface. Every page names its roles.
+var (
+	taskRoles     = []string{"leaver", "manager", "payroll", "hrops", "hradmin", "admin"}
+	approvalRoles = []string{"manager", "payroll", "hrops", "hradmin", "auditor"}
+	receiptRoles  = []string{"leaver", "manager", "payroll", "hrops", "hradmin", "auditor"}
+	surveyRoles   = []string{"leaver", "manager", "hrops", "hradmin"}
+)
+
 func (s *Server) workPage(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, append(taskRoles, "auditor")...)
 	if !ok {
 		return
 	}
@@ -445,7 +453,7 @@ type approvalVM struct {
 type kv struct{ K, V string }
 
 func (s *Server) approvalPage(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, approvalRoles...)
 	if !ok {
 		return
 	}
@@ -481,7 +489,7 @@ func (s *Server) approvalPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) approvalDecide(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, approvalRoles...)
 	if !ok {
 		return
 	}
@@ -523,7 +531,7 @@ func safeBack(v string) string {
 }
 
 func (s *Server) taskDone(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, taskRoles...)
 	if !ok {
 		return
 	}
@@ -535,7 +543,7 @@ func (s *Server) taskDone(w http.ResponseWriter, r *http.Request) {
 
 // taskAck is the one-click acknowledgement an escalation reminder carries.
 func (s *Server) taskAck(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, taskRoles...)
 	if !ok {
 		return
 	}
@@ -546,7 +554,7 @@ func (s *Server) taskAck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) taskSkip(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, taskRoles...)
 	if !ok {
 		return
 	}
@@ -736,7 +744,7 @@ func (s *Server) casePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.canSeeCase(u, c) {
-		http.Error(w, "403: a manager sees their own reports' cases", http.StatusForbidden)
+		http.Error(w, "403: this case is outside what your role may see", http.StatusForbidden)
 		return
 	}
 	type vmT struct {

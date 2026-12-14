@@ -22,10 +22,10 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
       <a href="/chat" {{if eq .Active "chat"}}class="on"{{end}}><span class="dot"></span>Chat</a>
       <a href="/myexit" {{if eq .Active "myexit"}}class="on"{{end}}><span class="dot"></span>My exit</a>
     {{end}}
-    {{if or (eq .User.Role "manager") (eq .User.Role "payroll")}}
+    {{if or (eq .User.Role "manager") (eq .User.Role "payroll") (eq .User.Role "admin")}}
       <a href="/work" {{if eq .Active "work"}}class="on"{{end}}><span class="dot"></span>Your work</a>
     {{end}}
-    {{if ne .User.Role "leaver"}}
+    {{if and (ne .User.Role "leaver") (ne .User.Role "admin")}}
       <a href="/cases" {{if eq .Active "cases"}}class="on"{{end}}><span class="dot"></span>Cases</a>
       <a href="/people" {{if eq .Active "people"}}class="on"{{end}}><span class="dot"></span>People</a>
       <a href="/clocks" {{if eq .Active "clocks"}}class="on"{{end}}><span class="dot"></span>Clocks</a>
@@ -33,7 +33,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
     {{if or (eq .User.Role "hrops") (eq .User.Role "payroll") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
       <a href="/indoubt" {{if eq .Active "indoubt"}}class="on"{{end}}><span class="dot"></span>In doubt</a>
     {{end}}
-    {{if ne .User.Role "leaver"}}<div class="navdiv"></div>
+    {{if and (ne .User.Role "leaver") (ne .User.Role "admin")}}<div class="navdiv"></div>
       <a href="/dashboard" {{if eq .Active "dashboard"}}class="on"{{end}}><span class="dot"></span>Dashboard</a>
     {{end}}
     {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin")}}
@@ -47,7 +47,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
     {{end}}
     <a href="/doctrine" {{if eq .Active "doctrine"}}class="on"{{end}}><span class="dot"></span>How decisions are made</a>
   </nav>
-  {{if ne .User.Role "leaver"}}
+  {{if and (ne .User.Role "leaver") (ne .User.Role "admin")}}
   <form class="sidesearch" action="/search" method="get">
     <input type="search" name="q" placeholder="Search the record" aria-label="Search">
   </form>

@@ -33,7 +33,7 @@ type receiptVM struct {
 }
 
 func (s *Server) receiptPage(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, receiptRoles...)
 	if !ok {
 		return
 	}

@@ -87,7 +87,7 @@ func (s *Server) taskForUser(u core.User, taskID string) (*core.Task, bool) {
 }
 
 func (s *Server) surveyPage(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, surveyRoles...)
 	if !ok {
 		return
 	}
@@ -112,7 +112,7 @@ func (s *Server) surveyPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) surveySubmit(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, surveyRoles...)
 	if !ok {
 		return
 	}
@@ -142,25 +142,42 @@ func (s *Server) surveySubmit(w http.ResponseWriter, r *http.Request) {
 // canSeeEmployee scopes the browse surfaces: HR back-office roles see
 // the organisation; a manager sees themselves and their direct reports,
 // never the wider workforce (or its salaries).
+// Visibility is deny by default (spec §6): a role not named here sees no
+// employee and no case.
 func canSeeEmployee(u core.User, e core.Employee) bool {
-	if u.Role != "manager" {
+	switch u.Role {
+	case "hrops", "hradmin", "auditor", "payroll":
 		return true
+	case "manager":
+		return e.ID == u.EmpID || e.ManagerID == u.EmpID
+	case "leaver":
+		return u.EmpID != "" && e.ID == u.EmpID
 	}
-	return e.ID == u.EmpID || e.ManagerID == u.EmpID
+	return false
 }
 
 func (s *Server) canSeeCase(u core.User, c *core.Case) bool {
 	if c == nil {
 		return false
 	}
-	if u.Role != "manager" {
+	switch u.Role {
+	case "hrops", "hradmin", "auditor", "payroll":
 		return true
+	case "manager", "leaver":
+		if c.Sealed && u.Role == "manager" {
+			return false
+		}
+		e, ok := s.app.Employee(c.EmployeeID)
+		return ok && canSeeEmployee(u, e)
+	case "admin":
+		// The Admin desk: only cases where it holds a seat and card task.
+		for _, t := range s.app.TasksFor(u.Role, u.ID) {
+			if t.CaseID == c.ID {
+				return true
+			}
+		}
 	}
-	if c.Sealed {
-		return false
-	}
-	e, ok := s.app.Employee(c.EmployeeID)
-	return ok && canSeeEmployee(u, e)
+	return false
 }
 
 // ---------------------------------------------------------------- search

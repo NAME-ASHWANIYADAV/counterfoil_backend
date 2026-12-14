@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"counterfoil/internal/adapters"
+	"counterfoil/internal/adapters/fault"
 	"counterfoil/internal/core"
 )
 
@@ -27,6 +30,12 @@ type Config struct {
 	CheckpointEvery int64
 	DispatchTimeout time.Duration
 	SettleWait      time.Duration // out-of-model grace before in-doubt
+	// IntegrationsDir holds bindings.json and contracts/. Empty means the
+	// "integrations" directory beside ExtDir.
+	IntegrationsDir string
+	// Registry, when set, is used instead of building one from
+	// IntegrationsDir. Tests use it to inject adapters.
+	Registry *adapters.Registry
 }
 
 // App is the kernel: all state is rebuilt by replaying the receipt chain,
@@ -36,6 +45,9 @@ type App struct {
 	chain  *core.Chain
 	ledger *core.Ledger
 	rules  *RulePack
+
+	adapters *adapters.Registry
+	faults   map[string]*fault.Injector // by adapter name
 
 	mu          sync.Mutex
 	users       map[string]core.User
@@ -81,6 +93,17 @@ func New(cfg Config) (*App, error) {
 	if cfg.SettleWait == 0 {
 		cfg.SettleWait = 3 * time.Second
 	}
+	reg, faults := cfg.Registry, map[string]*fault.Injector{}
+	if reg == nil {
+		var err error
+		reg, faults, err = buildRegistry(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("integrations: %w", err)
+		}
+	}
+	if err := reg.Validate(); err != nil {
+		return nil, fmt.Errorf("integrations: %w", err)
+	}
 	chain, err := core.OpenChain(cfg.DataDir, cfg.SignerURL, cfg.CheckpointEvery)
 	if err != nil {
 		return nil, err
@@ -99,6 +122,7 @@ func New(cfg Config) (*App, error) {
 	}
 	a := &App{
 		cfg: cfg, chain: chain, ledger: led, chat: chat, svy: svy,
+		adapters: reg, faults: faults,
 		users: map[string]core.User{}, employees: map[string]core.Employee{},
 		packages: map[string]*Package{}, cases: map[string]*core.Case{},
 		approvals: map[string]*core.Approval{}, mandates: map[string]*core.Mandate{},
@@ -133,6 +157,11 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 	return a, nil
+}
+
+// Close releases the open log files.
+func (a *App) Close() error {
+	return errors.Join(a.chain.Close(), a.ledger.Close(), a.chat.Close(), a.svy.Close())
 }
 
 func (a *App) loadStatics() error {

@@ -1,14 +1,10 @@
 package kernel
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"time"
 
+	"counterfoil/internal/adapters"
 	"counterfoil/internal/core"
 )
 
@@ -16,7 +12,8 @@ import (
 //
 //	gate (policy + mandate + kill switch)
 //	-> intent ledger PENDING, synced before any bytes leave
-//	-> send once, with Idempotency-Key and X-Client-Ref
+//	-> send once through the bound adapter (the stand-in sends
+//	   Idempotency-Key and X-Client-Ref)
 //	-> read back the target's own record
 //	-> Done (with its evidence level) or In doubt — never a guess.
 //
@@ -52,6 +49,24 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 	}
 	req := Envelope(e.Action, args)
 
+	// Resolve the adapter and check the arguments against its contract
+	// before the gate and before the ledger: nothing out of contract is
+	// recorded as an intent, let alone sent.
+	var ad adapters.Adapter
+	var spec adapters.ActionSpec
+	if e.Target != "internal" {
+		var err error
+		ad, spec, err = a.adapters.Resolve(e.Action)
+		if err != nil {
+			a.refuseEffect(c.ID, def, req, fmt.Sprintf("no adapter bound for %s: %s", e.Action, err.Error()))
+			return
+		}
+		if err := spec.CheckArgs(args); err != nil {
+			a.refuseEffect(c.ID, def, req, refusalReason(err, ad.Name()))
+			return
+		}
+	}
+
 	mandate, gateErr := a.GateEffect(c.ID, e.Action, args)
 	if gateErr != nil {
 		_ = a.emit(core.Receipt{
@@ -77,9 +92,9 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 		return
 	}
 
-	key := core.IntentKey(c.ID, def.ID, e.Action, args)
+	key := core.IntentKey(c.ID, def.ID, e.Action, spec.IdentityArgs(args))
 	in, began, err := a.ledger.Begin(core.Intent{
-		Key: key, CaseID: c.ID, StepID: def.ID, Action: e.Action, Target: e.Target,
+		Key: key, CaseID: c.ID, StepID: def.ID, Action: e.Action, Target: ad.Name(),
 		Args: args, MandateID: mandateID,
 	})
 	if err != nil {
@@ -102,11 +117,23 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 		CaseID: c.ID, StepID: def.ID, Action: "effect.dispatched", ActorType: "agent",
 		ActorID: "dispatcher",
 		Data: map[string]any{"action": e.Action, "target": e.Target,
+			"adapter": ad.Name(), "mode": ad.Contract().Mode,
 			"intent_key": core.Short(key), "request_hash": core.MustHashCanon(req),
 			"mandate_id": mandateID},
 	})
 	out := a.sendAndReadBack(in, def, true)
 	a.settleOutcome(c.ID, def, out)
+}
+
+// refuseEffect records a refusal made before the ledger was touched and
+// hands the step to a person.
+func (a *App) refuseEffect(caseID string, def StepDef, req map[string]any, reason string) {
+	_ = a.emit(core.Receipt{
+		CaseID: caseID, StepID: def.ID, Action: "effect.refused", ActorType: "system",
+		Data: map[string]any{"action": def.Effect.Action, "reason": reason,
+			"request_hash": core.MustHashCanon(req)},
+	})
+	a.openInDoubt(caseID, def.ID, "", "hrops", "dispatch refused: "+reason, nil)
 }
 
 // effectArgs builds the typed argument set for an effect from the case and
@@ -240,27 +267,24 @@ func publicArgs(args map[string]any) map[string]any {
 // read-back proves nothing stands AND the effect is retry-safe.
 func (a *App) sendAndReadBack(in core.Intent, def StepDef, firstSend bool) dispatchOutcome {
 	e := def.Effect
-	client := &http.Client{Timeout: a.cfg.DispatchTimeout}
 	sendErr := ""
 	var replyID string
 	var replyStatus int
 
 	if firstSend {
-		body, _ := json.Marshal(in.Args)
-		reqURL := a.cfg.MocksURL + e.Path
-		httpReq, _ := http.NewRequest("POST", reqURL, bytes.NewReader(body))
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Idempotency-Key", in.Key)
-		httpReq.Header.Set("X-Client-Ref", core.Short(in.Key))
-		resp, err := client.Do(httpReq)
+		ad, _, err := a.adapters.Resolve(in.Action)
 		if err != nil {
-			sendErr = err.Error()
+			sendErr = "no adapter bound: " + err.Error()
 		} else {
-			replyStatus = resp.StatusCode
-			var rb map[string]any
-			_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rb)
-			resp.Body.Close()
-			replyID = str(rb, "id")
+			ctx, cancel := a.opCtx()
+			reply, err := ad.Send(ctx, in)
+			cancel()
+			if err != nil {
+				sendErr = err.Error()
+			} else {
+				replyStatus = reply.Status
+				replyID = reply.ID
+			}
 		}
 	}
 
@@ -322,7 +346,7 @@ func firstNonEmpty(ss ...string) string {
 	return ""
 }
 
-// readBack asks the target what stands, by our client reference, and
+// readBack asks the target what stands, through the bound adapter, and
 // grades the evidence. applied/attributed needs the record to carry our
 // reference; a matching record without it is only "observed".
 func (a *App) readBack(in core.Intent, def StepDef) (verdict, evidence, extRef, note string) {
@@ -330,98 +354,17 @@ func (a *App) readBack(in core.Intent, def StepDef) (verdict, evidence, extRef, 
 	if e.ReadBack.Strategy == "none" {
 		return "applied", core.EvReplyOnly, "", "no read-back declared: " + e.ReadBack.Justification
 	}
-	client := &http.Client{Timeout: a.cfg.DispatchTimeout}
-	ref := core.Short(in.Key)
-	u := fmt.Sprintf("%s/%s?client_ref=%s", a.cfg.MocksURL, e.ReadBack.Collection, url.QueryEscape(ref))
-	var lastErr string
-	for try := 0; try < 3; try++ {
-		if try > 0 {
-			time.Sleep(150 * time.Millisecond)
-		}
-		resp, err := client.Get(u)
-		if err != nil {
-			lastErr = err.Error()
-			continue
-		}
-		var recs []map[string]any
-		err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&recs)
-		resp.Body.Close()
-		if err != nil {
-			lastErr = "read-back decode: " + err.Error()
-			continue
-		}
-		if len(recs) == 1 && fieldsMatch(recs[0], in.Args) {
-			return "applied", core.EvAttributed, str(recs[0], "id"),
-				"the target's record carries our reference and the bound fields match"
-		}
-		if len(recs) > 1 {
-			return "unknown", "", "", fmt.Sprintf("read-back by our reference found %d records", len(recs))
-		}
-		// Nothing by our reference: fall back to an observed lookup where
-		// the target supports it (convergent actions like disable/revoke).
-		if e.ReadBack.Strategy == "attributed" || e.ReadBack.Strategy == "observed" {
-			if obs, id, ok := a.observedLookup(in, def); ok {
-				return "applied", obs, id, "the record exists but cannot be tied to our request (observed, not attributed)"
-			}
-		}
-		return "not_applied", "", "", "the target's own records hold nothing for our reference"
-	}
-	return "unknown", "", "", lastErr
-}
-
-// observedLookup checks state-style targets (directory, cards) where the
-// end state can exist without our reference on it.
-func (a *App) observedLookup(in core.Intent, def StepDef) (string, string, bool) {
-	e := def.Effect
-	var probe string
-	switch e.Action {
-	case "directory.disable":
-		probe = fmt.Sprintf("%s/directory/users/%s", a.cfg.MocksURL, url.PathEscape(str(in.Args, "email")))
-	case "cards.revoke":
-		probe = fmt.Sprintf("%s/cards/cards/%s", a.cfg.MocksURL, url.PathEscape(str(in.Args, "card_id")))
-	default:
-		return "", "", false
-	}
-	client := &http.Client{Timeout: a.cfg.DispatchTimeout}
-	resp, err := client.Get(probe)
+	ad, _, err := a.adapters.Resolve(in.Action)
 	if err != nil {
-		return "", "", false
+		return adapters.StateUnknown, "", "", "no adapter bound: " + err.Error()
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return "", "", false
+	ctx, cancel := a.opCtx()
+	defer cancel()
+	v, err := ad.ReadBack(ctx, in, adapters.Reply{})
+	if err != nil {
+		return adapters.StateUnknown, "", "", err.Error()
 	}
-	var rec map[string]any
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rec); err != nil {
-		return "", "", false
-	}
-	status := str(rec, "status")
-	if (e.Action == "directory.disable" && status == "disabled") ||
-		(e.Action == "cards.revoke" && status == "revoked") {
-		if str(rec, "last_action_ref") == core.Short(in.Key) {
-			return core.EvAttributed, str(rec, "id"), true
-		}
-		return core.EvObserved, str(rec, "id"), true
-	}
-	return "", "", false
-}
-
-func fieldsMatch(rec map[string]any, args map[string]any) bool {
-	for k, want := range args {
-		if k == "status" {
-			continue
-		}
-		got, ok := rec[k]
-		if !ok {
-			continue // the target may not echo every field
-		}
-		wb, _ := json.Marshal(want)
-		gb, _ := json.Marshal(got)
-		if string(wb) != string(gb) {
-			return false
-		}
-	}
-	return true
+	return v.State, v.Evidence, v.ExternalRef, v.Note
 }
 
 // settleOutcome turns a dispatch outcome into receipts and step state.

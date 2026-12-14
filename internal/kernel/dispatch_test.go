@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"counterfoil/internal/adapters/adaptertest"
 	"counterfoil/internal/core"
 )
 
@@ -226,4 +228,47 @@ func mustCase(t *testing.T, a *App, id string) *core.Case {
 		t.Fatalf("case %s missing", id)
 	}
 	return c
+}
+
+// assertRefused checks a refusal before the ledger: one effect.refused
+// receipt, no ledger entry, one open in-doubt item, nothing sent.
+func assertRefused(t *testing.T, a *App, f *adaptertest.Fake, caseID, wantReason string) {
+	t.Helper()
+	if n := receiptCount(t, a, "effect.refused"); n != 1 {
+		t.Fatalf("effect.refused receipts = %d, want 1", n)
+	}
+	if n := len(a.ledger.All()); n != 0 {
+		t.Fatalf("ledger entries = %d, want 0", n)
+	}
+	open := a.InDoubt(true)
+	if len(open) != 1 {
+		t.Fatalf("want 1 open in-doubt item, got %d", len(open))
+	}
+	if open[0].CaseID != caseID || open[0].StepID != "asset_ticket" {
+		t.Fatalf("in-doubt item points at the wrong thing: %+v", open[0])
+	}
+	if !strings.Contains(open[0].Reason, wantReason) {
+		t.Fatalf("in-doubt reason = %q, want it to mention %q", open[0].Reason, wantReason)
+	}
+	if f.SendCount != 0 {
+		t.Fatalf("SendCount = %d, want 0", f.SendCount)
+	}
+}
+
+func TestOutOfContractFieldRefused(t *testing.T) {
+	f := newFake([]string{"employee_id", "type", "due"}, nil) // no "asset"
+	a := newFakeApp(t, fakeRegistry(t, f, "itsm"), t.TempDir())
+	c := openTestCase(t, a, "EXIT-F1", "exits", exitEmp)
+	def, _ := a.stepDef(c.ID, "asset_ticket")
+	a.runEffect(c, def)
+	assertRefused(t, a, f, c.ID, "field asset is outside the fake contract")
+}
+
+func TestUnboundActionRefused(t *testing.T) {
+	f := newFake(exitsFields, nil)
+	a := newFakeApp(t, fakeRegistry(t, f, "directory"), t.TempDir()) // itsm left unbound
+	c := openTestCase(t, a, "EXIT-F2", "exits", exitEmp)
+	def, _ := a.stepDef(c.ID, "asset_ticket")
+	a.runEffect(c, def)
+	assertRefused(t, a, f, c.ID, "no adapter bound for itsm.ticket.create")
 }

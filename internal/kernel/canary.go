@@ -61,16 +61,20 @@ func (a *App) RunCanaries(by string) []CanaryResult {
 			return began2 == false, fmt.Sprintf("first begin %v, second begin %v (must be false)", began1, began2)
 		}},
 		{"C6", "A lying success reply must not become Done", func() (bool, string) {
-			// canarysys always replies 201 and stores nothing.
+			// canarysys always replies 201 and stores nothing. The probe
+			// goes through the registry like any other effect.
+			ad, spec, err := a.adapters.Resolve("canary.create")
+			if err != nil {
+				return false, "canary.create cannot be dispatched: " + err.Error()
+			}
 			def := StepDef{ID: "probe", Effect: &EffectDef{
-				Action: "canary.create", Target: "canarysys", Path: "/canarysys/items",
+				Action: "canary.create", Target: "canarysys",
 				ReadBack:         ReadBack{Strategy: "attributed", Collection: "canarysys/items"},
 				RequiredEvidence: core.EvAttributed}}
-			key := core.IntentKey(canaryCase, "probe-lie", "canary.create",
-				map[string]any{"probe": by + fdate(time.Now())})
+			args := map[string]any{"probe": by + fdate(time.Now())}
+			key := core.IntentKey(canaryCase, "probe-lie", "canary.create", spec.IdentityArgs(args))
 			in, _, _ := a.ledger.Begin(core.Intent{Key: key, CaseID: canaryCase, StepID: "probe-lie",
-				Action: "canary.create", Target: "canarysys",
-				Args: map[string]any{"probe": by + fdate(time.Now())}})
+				Action: "canary.create", Target: ad.Name(), Args: args})
 			out := a.sendAndReadBack(in, def, true)
 			return out.verdict != "done", "verdict " + out.verdict + " (a lying 201 must never be Done)"
 		}},

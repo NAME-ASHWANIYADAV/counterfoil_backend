@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"counterfoil/internal/adapters"
+	"counterfoil/internal/adapters/adaptertest"
 	"counterfoil/internal/core"
 	"counterfoil/internal/mocksrv"
 )
@@ -44,13 +46,60 @@ func newTestApp(t *testing.T) (*App, *httptest.Server) {
 	}
 	// Release the open log files before TempDir removal (Windows refuses
 	// to delete open files). Cleanups run last-in-first-out.
-	t.Cleanup(func() {
-		_ = a.chain.Close()
-		_ = a.ledger.Close()
-		_ = a.chat.Close()
-		_ = a.svy.Close()
-	})
+	t.Cleanup(func() { _ = a.Close() })
 	return a, srv
+}
+
+// exitsFields is every argument the exits asset_ticket step sends.
+var exitsFields = []string{"employee_id", "type", "asset", "due"}
+
+// newFake returns a test adapter declaring itsm.ticket.create with the
+// given write fields and identity fields.
+func newFake(write, identity []string) *adaptertest.Fake {
+	f := adaptertest.New("fake", "itsm.ticket.create")
+	spec := f.Spec.Actions["itsm.ticket.create"]
+	spec.WriteFields = write
+	spec.IdentityFields = identity
+	f.Spec.Actions["itsm.ticket.create"] = spec
+	return f
+}
+
+// fakeRegistry binds the given families to the fake adapter.
+func fakeRegistry(t *testing.T, f *adaptertest.Fake, families ...string) *adapters.Registry {
+	t.Helper()
+	b := adapters.Bindings{Format: adapters.BindingsFormat, Families: map[string]string{}}
+	for _, fam := range families {
+		b.Families[fam] = f.Name()
+	}
+	reg := adapters.NewRegistry(b)
+	if err := reg.Register(f); err != nil {
+		t.Fatalf("register fake: %v", err)
+	}
+	return reg
+}
+
+// newFakeApp builds a kernel over dataDir whose effects go to reg. No mock
+// server runs.
+func newFakeApp(t *testing.T, reg *adapters.Registry, dataDir string) *App {
+	t.Helper()
+	root := filepath.Join("..", "..")
+	rules := filepath.Join(root, "rules")
+	a, err := New(Config{
+		DataDir:         dataDir,
+		SignerURL:       "http://127.0.0.1:1",
+		ExtDir:          filepath.Join(root, "extensions"),
+		PolicyPath:      filepath.Join(root, "policy", "reserved.json"),
+		RulesPath:       filepath.Join(rules, "rulepack.json"),
+		UsersPath:       filepath.Join(rules, "users.json"),
+		EmployeesPath:   filepath.Join(rules, "employees.json"),
+		DispatchTimeout: 2 * time.Second,
+		Registry:        reg,
+	})
+	if err != nil {
+		t.Fatalf("kernel.New: %v", err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	return a
 }
 
 // openTestCase emits a case.opened receipt the way onboarding.go does,

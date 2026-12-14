@@ -101,14 +101,15 @@ func repoRoot() string {
 
 func defaultCfg(root, dataRoot string) kernel.Config {
 	return kernel.Config{
-		DataDir:       filepath.Join(dataRoot, "cfoil"),
-		MocksURL:      "http://127.0.0.1:7072",
-		SignerURL:     "http://127.0.0.1:7071",
-		ExtDir:        filepath.Join(root, "extensions"),
-		PolicyPath:    filepath.Join(root, "policy", "reserved.json"),
-		RulesPath:     filepath.Join(root, "rules", "rulepack.json"),
-		UsersPath:     filepath.Join(root, "rules", "users.json"),
-		EmployeesPath: filepath.Join(root, "rules", "employees.json"),
+		DataDir:         filepath.Join(dataRoot, "cfoil"),
+		MocksURL:        "http://127.0.0.1:7072",
+		SignerURL:       "http://127.0.0.1:7071",
+		ExtDir:          filepath.Join(root, "extensions"),
+		IntegrationsDir: filepath.Join(root, "integrations"),
+		PolicyPath:      filepath.Join(root, "policy", "reserved.json"),
+		RulesPath:       filepath.Join(root, "rules", "rulepack.json"),
+		UsersPath:       filepath.Join(root, "rules", "users.json"),
+		EmployeesPath:   filepath.Join(root, "rules", "employees.json"),
 	}
 }
 

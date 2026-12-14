@@ -13,6 +13,18 @@
       "approver_role": "hradmin"
     },
     {
+      "id": "RSV-2",
+      "action": "esign.envelope.void",
+      "title": "Withdraw an offer: void its envelope (a withdrawal, or a revision that replaces it)",
+      "approver_role": "hradmin"
+    },
+    {
+      "id": "RSV-2",
+      "action": "esign.envelope.correct",
+      "title": "Modify an offer in flight: correct the signer's address on the same envelope",
+      "approver_role": "hradmin"
+    },
+    {
       "id": "RSV-3",
       "action": "compensation.change",
       "title": "Any compensation change",

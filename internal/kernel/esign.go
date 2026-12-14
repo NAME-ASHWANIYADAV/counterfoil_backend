@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"counterfoil/internal/adapters"
@@ -72,6 +73,11 @@ type connectMsg struct {
 		EnvelopeSummary struct {
 			Status                string `json:"status"`
 			StatusChangedDateTime string `json:"statusChangedDateTime"`
+			Recipients            struct {
+				Signers []struct {
+					Status string `json:"status"`
+				} `json:"signers"`
+			} `json:"recipients"`
 		} `json:"envelopeSummary"`
 	} `json:"data"`
 }
@@ -166,7 +172,11 @@ func (a *App) handleConnect(body []byte) (int, string) {
 		return http.StatusBadRequest, "not a Connect envelope message"
 	}
 	env := m.Data.EnvelopeID
-	key := core.Hash([]byte(env + "|" + m.Data.EnvelopeSummary.Status + "|" + m.Data.EnvelopeSummary.StatusChangedDateTime))
+	signerClaim := ""
+	if sg := m.Data.EnvelopeSummary.Recipients.Signers; len(sg) > 0 {
+		signerClaim = sg[0].Status
+	}
+	key := core.Hash([]byte(env + "|" + m.Data.EnvelopeSummary.Status + "|" + m.Data.EnvelopeSummary.StatusChangedDateTime + "|" + signerClaim))
 	a.esignMu.Lock()
 	defer a.esignMu.Unlock()
 	a.mu.Lock()
@@ -186,7 +196,8 @@ func (a *App) handleConnect(body []byte) (int, string) {
 	// held to the per-envelope read budget, like the sweep.
 	now := a.now()
 	c, _ := a.Case(caseID)
-	claimsChange := m.Data.EnvelopeSummary.Status != factStr(c, "envelope_status")
+	claimsChange := m.Data.EnvelopeSummary.Status != factStr(c, "envelope_status") ||
+		(signerClaim != "" && signerClaim != factStr(c, "signer_status"))
 	read := claimsChange || !a.readRecently(env, now)
 	note := "a hint to read the envelope back; the claim itself is never applied"
 	if !read {
@@ -220,8 +231,10 @@ func (a *App) caseForEnvelope(env string) string {
 func (a *App) watchEnvelope(caseID string, def StepDef) {
 	var in core.Intent
 	found := false
-	for _, x := range a.ledger.All() {
-		if x.CaseID == caseID && x.StepID == "approve_send" && x.State == core.IntentCommitted {
+	c, _ := a.Case(caseID)
+	for _, x := range a.ledger.All() { // oldest update first
+		if x.CaseID == caseID && x.StepID == "approve_send" && x.State == core.IntentCommitted &&
+			x.ExternalRef != factStr(c, "superseded_envelope") {
 			in, found = x, true
 		}
 	}
@@ -231,7 +244,7 @@ func (a *App) watchEnvelope(caseID string, def StepDef) {
 	}
 	_ = a.emit(core.Receipt{CaseID: caseID, StepID: def.ID, Action: "case.updated", ActorType: "agent", ActorID: "esign_watch",
 		Data: map[string]any{"facts": map[string]any{"envelope_id": in.ExternalRef, "envelope_ref": core.Short(in.Key),
-			"envelope_status": "sent", "envelope_sent_at": a.now().UTC().Format(time.RFC3339)}}})
+			"envelope_status": "sent", "signer_status": "sent", "envelope_sent_at": a.now().UTC().Format(time.RFC3339)}}})
 	a.setStep(caseID, def.ID, core.StepRunning, "agent:esign_watch", false, "",
 		"envelope "+in.ExternalRef+" out for signature; awaiting the e-signature system's record")
 }
@@ -261,14 +274,15 @@ func (a *App) readEnvelopeLocked(caseID, via string) {
 		return
 	}
 	status := str(rec, "status")
+	signer, declined := signerState(rec)
 	ours := esign.CustomField(rec, esign.FieldRef) == factStr(c, "envelope_ref")
-	changed := status != factStr(c, "envelope_status")
+	changed := status != factStr(c, "envelope_status") || signer != factStr(c, "signer_status")
 	if changed || !ours {
 		// An unchanged read is not receipted one by one: the sweep's (or
 		// the webhook's) receipt records that the envelope was read.
 		_ = a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "esign.envelope.read", ActorType: "agent", ActorID: "esign_watch",
 			Evidence: map[bool]string{true: core.EvAttributed, false: core.EvObserved}[ours],
-			Data: map[string]any{"envelope_id": env, "via": via, "at": at, "status": status,
+			Data: map[string]any{"envelope_id": env, "via": via, "at": at, "status": status, "signer_status": signer,
 				"status_changed": str(rec, "statusChangedDateTime")}})
 	}
 	if !ours {
@@ -282,18 +296,51 @@ func (a *App) readEnvelopeLocked(caseID, via string) {
 	}
 	_ = a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "case.updated", ActorType: "agent", ActorID: "esign_watch",
 		Evidence: core.EvAttributed,
-		Data:     map[string]any{"facts": map[string]any{"envelope_status": status, "envelope_status_at": str(rec, "statusChangedDateTime")}}})
+		Data: map[string]any{"facts": map[string]any{"envelope_status": status, "signer_status": signer,
+			"envelope_status_at": str(rec, "statusChangedDateTime")}}})
 	if c.Steps["signature"].Status != core.StepRunning {
 		return
 	}
-	switch status {
-	case "completed":
+	pending := factStr(c, "pending_action")
+	switch {
+	case status == "completed" && (pending == "withdrawal" || pending == "revision"):
+		// B8: the candidate signed before the void landed. Nothing
+		// proceeds on this signature; a person decides.
+		a.toOwner(caseID, "signature", fmt.Sprintf(
+			"envelope %s was completed before the %s landed: the candidate signed the earlier offer; nothing proceeds on it and nothing is voided until HR decides", env, pending))
+	case status == "completed":
 		a.markStepDone(caseID, a.mustStepDef(caseID, "signature"), "agent:esign_watch", false, core.EvAttributed,
 			"completed in the e-signature system's own record (read back by envelope id; the envelope carries our reference)")
-	case "declined", "voided", "expired":
-		a.openInDoubt(caseID, "signature", "", "hrops", fmt.Sprintf(
-			"envelope %s is %s in the e-signature system's own record: a named HR owner decides; nothing is retried", env, status), nil)
+	case status == "voided" && pending != "" && strings.Contains(str(rec, "voidedReason"), "cfoil_ref:"):
+		// Our own void, approved under RSV-2: its step settles the case.
+	case status == "declined" || status == "voided" || status == "expired":
+		why := ""
+		switch status {
+		case "declined":
+			why = "the candidate's reason: " + firstNonEmpty(declined, "none given")
+		case "voided":
+			why = "the reason recorded: " + firstNonEmpty(str(rec, "voidedReason"), "none given")
+		case "expired":
+			why = "it expired unsigned at " + str(rec, "statusChangedDateTime")
+		}
+		a.toOwner(caseID, "signature", fmt.Sprintf(
+			"envelope %s is %s in the e-signature system's own record (%s); nothing is retried: HR decides to revise or withdraw the offer", env, status, why))
+	case signer == "autoresponded":
+		// B6: the email to the candidate bounced; the envelope stays sent.
+		a.toOwner(caseID, "signature", fmt.Sprintf(
+			"the email for envelope %s bounced: HR Ops corrects the candidate's address and the same envelope is corrected and resent (RSV-2)", env))
 	}
+}
+
+// signerState reads the first signer's status and decline reason.
+func signerState(rec adapters.Record) (status, declinedReason string) {
+	rc, _ := rec["recipients"].(map[string]any)
+	list, _ := rc["signers"].([]any)
+	if len(list) == 0 {
+		return "", ""
+	}
+	sg, _ := list[0].(map[string]any)
+	return str(sg, "status"), str(sg, "declinedReason")
 }
 
 func (a *App) getEnvelope(id string) (adapters.Record, error) {

@@ -34,6 +34,23 @@
       </form>
     </div>
   </div>
+  {{if $d.CaseID}}
+  <div class="card" style="margin-top:16px">
+    <div class="hd stub"><h2>Once the envelope is out</h2><span class="note">each change is an RSV-2 decision by HR Admin</span></div>
+    <div class="tearline"></div>
+    <div class="bd stack" style="gap:12px;max-width:460px">
+      <span class="note">Re-rendering above after the envelope is out is a revised offer: the old envelope is voided under its own approval, then the new document needs a new one.</span>
+      <form method="post" action="/offers/{{$d.CaseID}}/correct" class="stack" style="gap:8px">
+        <label class="f">Corrected signer address (after a bounce; the same envelope is corrected)<input type="email" name="email" required></label>
+        <div><button class="btn">Request the correction</button></div>
+      </form>
+      <form method="post" action="/offers/{{$d.CaseID}}/withdraw" class="stack" style="gap:8px">
+        <label class="f">Reason for withdrawing the offer<input type="text" name="reason" required></label>
+        <div><button class="btn">Request the withdrawal</button></div>
+      </form>
+    </div>
+  </div>
+  {{end}}
 </div>
 </main>
 {{template "foot" .}}{{end}}

@@ -217,6 +217,9 @@ func (a *App) refuseEffect(caseID string, def StepDef, req map[string]any, reaso
 func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 	emp, _ := a.Employee(c.EmployeeID)
 	args := map[string]any{"employee_id": emp.ID}
+	if c.Package == "offers" {
+		args["employee_id"] = c.EmployeeID // a candidate: no employee record yet
+	}
 	switch def.Effect.Action {
 	case "separation.accept":
 		args["last_working_day"] = c.BoundLWD
@@ -309,6 +312,15 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["probe"] = factStr(c, "canary_probe")
 	case "esign.envelope.create":
 		a.esignArgs(c, args)
+	case "esign.envelope.void":
+		args["offer_ref"] = c.ID
+		args["envelope_id"] = factStr(c, "void_envelope")
+		args["reason"] = factStr(c, "void_reason")
+	case "esign.envelope.correct":
+		args["offer_ref"] = c.ID
+		args["envelope_id"] = factStr(c, "envelope_id")
+		args["signer_name"] = factStr(c, "candidate_name")
+		args["signer_email"] = a.offerEmail(c.ID)
 	}
 	return args
 }

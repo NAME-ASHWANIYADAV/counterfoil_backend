@@ -77,6 +77,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /offers/start", s.offerStart)
 	m.HandleFunc("GET /offers/{id}/edit", s.offerEditPage)
 	m.HandleFunc("POST /offers/{id}/edit", s.offerEdit)
+	m.HandleFunc("POST /offers/{id}/withdraw", s.offerWithdraw)
+	m.HandleFunc("POST /offers/{id}/correct", s.offerCorrect)
 	m.HandleFunc("GET /offers/{id}/document", s.offerDocument)
 	// Machine-to-machine: authenticated by the Connect HMAC, not a session.
 	m.HandleFunc("POST /hooks/docusign", s.docusignHook)

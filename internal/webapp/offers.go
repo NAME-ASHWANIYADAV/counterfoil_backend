@@ -88,12 +88,47 @@ func (s *Server) offerEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if err := s.app.EditOffer(id, u.ID, draftFrom(r)); err != nil {
+	edit, msg := s.app.EditOffer, "Offer re-rendered. An approval given for the earlier document no longer releases anything."
+	if c, ok := s.app.Case(id); ok && c.Facts["envelope_id"] != nil && c.Facts["envelope_id"] != "" {
+		edit, msg = s.app.ReviseOffer, "Revised offer rendered. HR Admin first approves voiding the envelope that is out, then the new document."
+	}
+	if err := edit(id, u.ID, draftFrom(r)); err != nil {
 		s.setFlash(r, err.Error())
 		http.Redirect(w, r, "/offers/"+id+"/edit", http.StatusSeeOther)
 		return
 	}
-	s.setFlash(r, "Offer re-rendered. An approval given for the earlier document no longer releases anything.")
+	s.setFlash(r, msg)
+	http.Redirect(w, r, "/cases/"+id, http.StatusSeeOther)
+}
+
+// offerWithdraw is HR Ops requesting a withdrawal (B8); HR Admin decides.
+func (s *Server) offerWithdraw(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r, offerMakerRoles...)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.app.WithdrawOffer(id, u.ID, r.FormValue("reason")); err != nil {
+		s.setFlash(r, err.Error())
+	} else {
+		s.setFlash(r, "Withdrawal requested. A live envelope is voided only once HR Admin approves (RSV-2).")
+	}
+	http.Redirect(w, r, "/cases/"+id, http.StatusSeeOther)
+}
+
+// offerCorrect is HR Ops correcting the signer's address after a bounce
+// (B6); HR Admin decides, and the same envelope is corrected.
+func (s *Server) offerCorrect(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r, offerMakerRoles...)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.app.CorrectOfferAddress(id, u.ID, r.FormValue("email")); err != nil {
+		s.setFlash(r, err.Error())
+	} else {
+		s.setFlash(r, "Correction requested. HR Admin approves it (RSV-2); the same envelope is then corrected and resent.")
+	}
 	http.Redirect(w, r, "/cases/"+id, http.StatusSeeOther)
 }
 

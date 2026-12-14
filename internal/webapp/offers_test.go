@@ -20,7 +20,7 @@ import (
 // offers package active and one offer drafted by HR Ops.
 func newOfferServer(t *testing.T, opts ...func(*kernel.Config)) (*Server, *kernel.App, string) {
 	t.Helper()
-	f := adaptertest.New("esignfake", "esign.envelope.create")
+	f := adaptertest.New("esignfake", "esign.envelope.create", "esign.envelope.void", "esign.envelope.correct")
 	spec := f.Spec.Actions["esign.envelope.create"]
 	spec.WriteFields = []string{"employee_id", "offer_ref", "signer_name", "signer_email", "document_hash", "template_version", "subject"}
 	f.Spec.Actions["esign.envelope.create"] = spec
@@ -284,5 +284,33 @@ func TestDocuSignHookClientAddress(t *testing.T) {
 	}
 	if code := hookPost(s2, "10.0.0.1:1", "6.6.6.6, 203.0.113.50", []byte(`{}`), false); code != http.StatusTooManyRequests {
 		t.Fatalf("a client-supplied leftmost entry was trusted over the proxy's: %d", code)
+	}
+}
+
+// The withdraw and correct routes are HR Ops only (deny by default):
+// every other role is refused and nothing changes.
+func TestOfferChangeRoutesRoles(t *testing.T) {
+	s, app, id := newOfferServer(t)
+	for _, path := range []string{"/offers/" + id + "/withdraw", "/offers/" + id + "/correct"} {
+		for _, user := range []string{"meera", "arjun", "kavita", "aud", "sunita", "riya"} {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest("POST", path, strings.NewReader("reason=x&email=new%40mail.example"))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.AddCookie(signIn(t, s, user))
+			s.Handler().ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("%s POST %s = %d, want 403", user, path, rec.Code)
+			}
+		}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", path, strings.NewReader("reason=x"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		s.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/login" {
+			t.Fatalf("anonymous POST %s = %d, want a redirect to the login", path, rec.Code)
+		}
+	}
+	if c, _ := app.Case(id); c.Status != "open" || c.Facts["withdraw_reason"] != nil {
+		t.Fatal("a refused request changed the offer")
 	}
 }

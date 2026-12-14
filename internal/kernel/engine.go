@@ -171,6 +171,12 @@ func (a *App) Evaluate(caseID string) {
 	if !ok || !p.Active {
 		return
 	}
+	if c.Package == "offers" {
+		a.offerFollowUp(caseID)
+		if c, ok = a.Case(caseID); !ok || c.Status != core.CaseOpen {
+			return
+		}
+	}
 	for _, def := range p.Manifest.Steps {
 		st := c.Steps[def.ID]
 		if st == nil || st.Status != core.StepPending || def.Trigger != "" {
@@ -412,6 +418,9 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 	}
 	if ap.Status != core.ApprovalOpen {
 		return fmt.Errorf("already decided")
+	}
+	if c, ok := a.Case(ap.CaseID); ok && c.Status != core.CaseOpen {
+		return fmt.Errorf("REFUSED: case %s is closed; this approval can no longer release anything", ap.CaseID)
 	}
 	u, ok := a.User(userID)
 	if !ok || u.ID != ap.ApproverID {

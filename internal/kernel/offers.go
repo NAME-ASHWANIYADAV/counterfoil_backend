@@ -249,6 +249,25 @@ func (a *App) OfferDocument(caseID string) ([]byte, error) {
 // and (by its hash) the signer's address.
 func (a *App) offerApproval(c *core.Case, def StepDef) (map[string]any, []core.Fact) {
 	req := Envelope(def.Effect.Action, a.effectArgs(c, def))
+	cand := core.Fact{Label: "Candidate", Value: fmt.Sprintf("%s (Associate %s)", factStr(c, "candidate_name"), c.EmployeeID), Source: "offer drafted by HR Ops"}
+	switch def.Effect.Action {
+	case "esign.envelope.void":
+		why := "the offer is withdrawn: " + factStr(c, "withdraw_reason")
+		if factStr(c, "pending_action") == "revision" {
+			why = fmt.Sprintf("the offer is revised (revision %s, document sha256 %s); the revised document comes to you next for its own approval",
+				factStr(c, "revise_round"), core.Short(factStr(c, "document_hash")))
+		}
+		return req, []core.Fact{cand,
+			{Label: "Envelope to void", Value: factStr(c, "void_envelope") + " (" + factStr(c, "envelope_status") + ")", Source: "e-signature system, read back"},
+			{Label: "Why", Value: why, Source: "requested by " + a.userName(a.offerOwner(c.ID)) + " (HR Ops)"},
+			{Label: "Effect", Value: "the candidate can no longer sign this envelope; voiding cannot be undone", Source: "e-signature system"},
+		}
+	case "esign.envelope.correct":
+		return req, []core.Fact{cand,
+			{Label: "Envelope", Value: factStr(c, "envelope_id") + ": the same envelope is corrected and resent; nothing new is created", Source: "e-signature system"},
+			{Label: "New signer address", Value: "sha256 " + core.Short(factStr(c, "personal_email_hash")) + " (the email to the earlier address bounced)", Source: "contacts store, entered by HR Ops"},
+		}
+	}
 	facts := []core.Fact{
 		{Label: "Candidate", Value: fmt.Sprintf("%s (Associate %s)", factStr(c, "candidate_name"), c.EmployeeID), Source: "offer drafted by HR Ops"},
 		{Label: "Role and compensation", Value: fmt.Sprintf("%s · %s · %s gross/month", factStr(c, "offer_title"), factStr(c, "location"), inrGroup(factFloat(c, "offer_gross_inr"))), Source: "offer draft"},

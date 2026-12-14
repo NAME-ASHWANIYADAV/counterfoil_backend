@@ -40,6 +40,8 @@ type esSigner struct {
 	RecipientID  string `json:"recipientId"`
 	RoutingOrder string `json:"routingOrder,omitempty"`
 	Status       string `json:"status,omitempty"`
+	// DeclinedReason is what the signer typed when declining.
+	DeclinedReason string `json:"declinedReason,omitempty"`
 }
 
 type esDocument struct {
@@ -60,8 +62,9 @@ type esEnvelope struct {
 	TextCustomFields      []esTextField `json:"textCustomFields"`
 	Signers               []esSigner    `json:"signers"`
 	Documents             []esDocument  `json:"documents"`
-	DocMode               string        `json:"doc_mode,omitempty"`  // stand-in drill: "" | fail | unstable
-	DocReads              int           `json:"doc_reads,omitempty"` // downloads while unstable
+	LastEvent             string        `json:"last_event,omitempty"` // the Connect event the next webhook names
+	DocMode               string        `json:"doc_mode,omitempty"`   // stand-in drill: "" | fail | unstable
+	DocReads              int           `json:"doc_reads,omitempty"`  // downloads while unstable
 }
 
 // view is the envelope as the API returns it (documents are fetched on
@@ -304,8 +307,11 @@ func (s *Server) esCorrect(w http.ResponseWriter, r *http.Request) {
 	for _, in := range in.Signers {
 		for i := range e.Signers {
 			if e.Signers[i].RecipientID == in.RecipientID {
-				if in.Email != "" {
+				if in.Email != "" && in.Email != e.Signers[i].Email {
+					// Corrected and resent: the new address gets the envelope.
 					e.Signers[i].Email = in.Email
+					e.Signers[i].Status = "sent"
+					e.StatusChangedDateTime = nowStamp()
 				}
 				if in.Name != "" {
 					e.Signers[i].Name = in.Name
@@ -429,26 +435,38 @@ func (s *Server) esStats(w http.ResponseWriter, r *http.Request) {
 
 // esAdminStatus moves an envelope to a final or interim status, as the
 // signer (or the sender, or time) would, and sends the Connect webhook
-// unless webhook=none (a lost webhook, B2).
+// unless webhook=none (a lost webhook, B2). status=bounced marks the
+// signer's email as bounced (DocuSign: recipient "autoresponded"); the
+// envelope stays sent. reason= is the signer's decline reason.
 func (s *Server) esAdminStatus(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
 	if status == "" {
 		status = r.FormValue("status")
 	}
 	switch status {
-	case "delivered", "completed", "declined", "voided", "expired":
+	case "delivered", "completed", "declined", "voided", "expired", "bounced":
 	default:
-		esError(w, 400, "INVALID_STATUS", "status must be delivered, completed, declined, voided or expired")
+		esError(w, 400, "INVALID_STATUS", "status must be delivered, completed, declined, voided, expired or bounced")
 		return
 	}
 	s.mu.Lock()
 	e, ok := s.es.Envelopes[r.PathValue("id")]
-	if ok {
+	if ok && status == "bounced" {
+		for i := range e.Signers {
+			e.Signers[i].Status = "autoresponded"
+		}
+		e.LastEvent = "recipient-autoresponded"
+		s.saveESign()
+	} else if ok {
+		e.LastEvent = ""
 		e.Status, e.StatusChangedDateTime = status, nowStamp()
 		for i := range e.Signers {
 			e.Signers[i].Status = map[string]string{"completed": "completed", "declined": "declined", "delivered": "delivered"}[status]
 			if e.Signers[i].Status == "" {
 				e.Signers[i].Status = "sent"
+			}
+			if status == "declined" {
+				e.Signers[i].DeclinedReason = r.URL.Query().Get("reason")
 			}
 		}
 		if status == "voided" && e.VoidedReason == "" {
@@ -497,8 +515,12 @@ func (s *Server) esAdminWebhook(w http.ResponseWriter, r *http.Request) {
 // connectMessage is the Connect JSON (SIM) message for an envelope's
 // current status. Called with s.mu held.
 func (s *Server) connectMessage(e *esEnvelope) []byte {
+	event := "envelope-" + e.Status
+	if e.LastEvent != "" {
+		event = e.LastEvent
+	}
 	b, _ := json.Marshal(map[string]any{
-		"event": "envelope-" + e.Status, "apiVersion": "v2.1", "uri": "/envelopes/" + e.EnvelopeID,
+		"event": event, "apiVersion": "v2.1", "uri": "/envelopes/" + e.EnvelopeID,
 		"retryCount": 0, "configurationId": 10001, "generatedDateTime": nowStamp(),
 		"data": map[string]any{
 			"accountId": "standin-account", "envelopeId": e.EnvelopeID,

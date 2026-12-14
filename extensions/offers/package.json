@@ -1,7 +1,7 @@
 {
  "format": "counterfoil.package/v1",
  "name": "offers",
- "version": "1.1.0",
+ "version": "1.2.0",
  "service_line": "Offer e-signature",
  "description": "From an offer drafted by HR Ops to an envelope out for the candidate's signature: the offer is rendered from a versioned HTML template, HR Admin (a different person) approves it under RSV-2 with the mandate bound to the rendered document's hash, and the envelope is created through the esign binding only after a search by our reference finds none. A document changed after approval is refused and goes back to HR Admin. Ships inactive: a named HR administrator and a second person activate it after cfoil check passes.",
  "steps": [
@@ -48,6 +48,42 @@
    "impl": "esign_document",
    "auto": true,
    "depends_on": ["signature"]
+  },
+  {
+   "id": "void",
+   "n": 10,
+   "title": "HR Admin approves voiding the envelope (RSV-2): the offer is withdrawn, or replaced by a revision",
+   "kind": "approval",
+   "reserved": "RSV-2",
+   "approver_role": "hradmin",
+   "auto": false,
+   "trigger": "offer.void",
+   "effect": {
+    "action": "esign.envelope.void",
+    "target": "esign",
+    "read_back": {"strategy": "attributed", "collection": "esign/envelopes"},
+    "required_evidence": "attributed",
+    "retry_safe": false,
+    "reversibility": "irreversible"
+   }
+  },
+  {
+   "id": "correct",
+   "n": 11,
+   "title": "HR Admin approves correcting the signer's address on the same envelope (RSV-2), after a bounce",
+   "kind": "approval",
+   "reserved": "RSV-2",
+   "approver_role": "hradmin",
+   "auto": false,
+   "trigger": "offer.correct",
+   "effect": {
+    "action": "esign.envelope.correct",
+    "target": "esign",
+    "read_back": {"strategy": "observed", "collection": "esign/envelopes"},
+    "required_evidence": "observed",
+    "retry_safe": false,
+    "reversibility": "compensable"
+   }
   }
  ]
 }

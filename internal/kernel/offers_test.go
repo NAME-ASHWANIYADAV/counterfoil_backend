@@ -18,7 +18,7 @@ var esignFields = []string{"employee_id", "offer_ref", "signer_name", "signer_em
 // with the offers package activated by two named people.
 func newOfferApp(t *testing.T) (*App, *adaptertest.Fake) {
 	t.Helper()
-	f := adaptertest.New("esignfake", "esign.envelope.create")
+	f := adaptertest.New("esignfake", "esign.envelope.create", "esign.envelope.void", "esign.envelope.correct")
 	spec := f.Spec.Actions["esign.envelope.create"]
 	spec.WriteFields = esignFields
 	spec.IdentityFields = []string{"offer_ref", "document_hash"}

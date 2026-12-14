@@ -253,3 +253,28 @@ func TestF8FreeTextStatusIsNotDone(t *testing.T) {
 		t.Fatalf("notes to Admin = %d, want 1", n)
 	}
 }
+
+// Done for the seat and card means Admin's row shows Done with a seat and
+// card number. Marking Admin's task done in Counterfoil is not evidence:
+// it is refused and the step keeps waiting on the row.
+func TestAdminTaskCannotBeMarkedDoneWithoutTheRow(t *testing.T) {
+	f := &fakeHRIS{recs: map[string]hris.Associate{}}
+	a, _ := newJoinerApp(t, withHRIS(f))
+	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")
+	id := joinerFromHRIS(t, a, f, "79311", "B3", "Employee", "2026-12-24")
+	confirmKit(t, a, id)
+	a.Tick()
+	tk := adminTaskFor(a, id)
+	if tk == nil {
+		t.Fatal("no Admin task")
+	}
+	if err := a.CompleteTask(tk.ID, "sunita", "done"); err == nil {
+		t.Fatal("Admin's task was marked done without the row showing Done")
+	}
+	if st := stepStatus(a, id, "seat_card_check"); st != core.StepRunning {
+		t.Fatalf("seat_card_check = %s, want running", st)
+	}
+	if err := a.SkipTask(tk.ID, "sunita"); err == nil {
+		t.Fatal("Admin's task was skipped")
+	}
+}

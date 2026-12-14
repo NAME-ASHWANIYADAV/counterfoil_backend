@@ -568,12 +568,20 @@ func (a *App) createTask(c *core.Case, def StepDef) {
 // through ConfirmKit, which needs a kit to confirm.
 func (a *App) CompleteTask(taskID, userID string, note string) error {
 	if t, ok := a.taskByID(taskID); ok {
-		if def, _ := a.stepDef(t.CaseID, t.StepID); def.Impl == "kit_confirm" {
+		switch def, _ := a.stepDef(t.CaseID, t.StepID); def.Impl {
+		case "kit_confirm":
 			return a.ConfirmKit(taskID, userID, "")
+		case "admin_row":
+			return errAdminRowTask
 		}
 	}
 	return a.completeTask(taskID, userID, note)
 }
+
+// errAdminRowTask refuses closing Admin's seat and card task by hand: only
+// the row in Admin's sheet (Status = Done with a seat and card number, or
+// Cannot do) settles it.
+var errAdminRowTask = fmt.Errorf("this request is settled by Admin's row in the sheet: mark it Done (with a seat and card number) or Cannot do there; you can acknowledge it here")
 
 func (a *App) completeTask(taskID, userID string, note string) error {
 	a.mu.Lock()
@@ -614,6 +622,9 @@ func (a *App) SkipTask(taskID, userID string) error {
 		return err
 	}
 	def := a.mustStepDef(tt.CaseID, tt.StepID)
+	if def.Impl == "admin_row" {
+		return errAdminRowTask
+	}
 	if !def.Optional {
 		return fmt.Errorf("this step cannot be skipped")
 	}

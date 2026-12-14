@@ -803,3 +803,87 @@ func TestC9PacedRunOffTheTickAndTheRequest(t *testing.T) {
 		t.Fatalf("mails = %d, want 3", n)
 	}
 }
+
+// A deferred run (the HRIS could not be read for one person) is retried
+// with a doubling backoff from one minute, capped at one hour: one
+// attempt per window, not one per scheduler tick. A restart keeps the
+// backoff, and once the person can be read the day completes.
+func TestDeferredRunBacksOff(t *testing.T) {
+	roster := newFakeRoster(person(t, "90081", "Tara Retry", "1990-12-16", ""))
+	e := newMilestoneApp(t, roster, "2026-12-16", "09:00").withMailboxes(t)
+	failing := &flakyRoster{fakeRoster: roster, fail: map[string]bool{"90081": true}}
+	e.a.hrisSrc = failing
+	at := func(hhmmss string) {
+		t.Helper()
+		ts, err := time.ParseInLocation("2006-01-02 15:04:05", "2026-12-16 "+hhmmss, istZone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.clock.Set(ts)
+	}
+	runs := func() int { return len(receiptsOfAction(e.a, "milestone.run.started")) }
+	want := func(n int, when string) {
+		t.Helper()
+		if got := runs(); got != n {
+			t.Fatalf("%s: runs = %d, want %d", when, got, n)
+		}
+	}
+	at("09:00:00")
+	e.a.milestoneTick()
+	want(1, "09:00")
+	for _, s := range []string{"09:00:15", "09:00:30", "09:00:59"} {
+		at(s)
+		e.a.milestoneTick()
+	}
+	want(1, "inside the first minute")
+	at("09:01:00")
+	e.a.milestoneTick()
+	e.a.milestoneTick()
+	want(2, "09:01")
+	at("09:02:59")
+	e.a.milestoneTick()
+	want(2, "inside the two-minute window")
+	at("09:03:00")
+	e.a.milestoneTick()
+	want(3, "09:03")
+	// Doubling: 4, 8, 16, 32 minutes, then capped at 60.
+	for _, s := range []string{"09:07:00", "09:15:00", "09:31:00", "10:03:00", "11:03:00"} {
+		at(s)
+		e.a.milestoneTick()
+	}
+	want(8, "after the doubling windows")
+	at("12:02:59")
+	e.a.milestoneTick()
+	want(8, "inside the capped hour")
+	failing.fail = nil
+	at("12:03:00")
+	e.a.milestoneTick()
+	e.a.milestoneTick()
+	if n := len(receiptsOfAction(e.a, "milestone.run.completed")); n != 1 {
+		t.Fatalf("completed runs = %d, want 1", n)
+	}
+	want(9, "after the person could be read")
+}
+
+// The backoff is rebuilt from receipts: a restart inside the window does
+// not run again.
+func TestDeferredBackoffSurvivesRestart(t *testing.T) {
+	roster := newFakeRoster(person(t, "90082", "Uma Retry", "1990-12-16", ""))
+	e := newMilestoneApp(t, roster, "2026-12-16", "09:00").withMailboxes(t)
+	failing := &flakyRoster{fakeRoster: roster, fail: map[string]bool{"90082": true}}
+	e.a.hrisSrc = failing
+	e.a.milestoneTick()
+	_ = e.a.Close()
+	b := newFakeApp(t, e.a.adapters, e.dir)
+	b.cfg.Now, b.roster, b.hrisSrc = e.clock.Now, roster, failing
+	e.clock.Set(e.clock.Now().Add(30 * time.Second))
+	b.milestoneTick()
+	if n := len(receiptsOfAction(b, "milestone.run.started")); n != 1 {
+		t.Fatalf("after restart inside the window: runs = %d, want 1", n)
+	}
+	e.clock.Set(e.clock.Now().Add(30 * time.Second))
+	b.milestoneTick()
+	if n := len(receiptsOfAction(b, "milestone.run.started")); n != 2 {
+		t.Fatalf("after the window: runs = %d, want 2", n)
+	}
+}

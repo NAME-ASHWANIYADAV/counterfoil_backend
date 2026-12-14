@@ -185,6 +185,26 @@ func (a *App) msClock() (time.Time, int) {
 type msDay struct {
 	Started, Completed, Closed bool
 	Templates                  map[string]int // greeting versions fixed by the day's first run (C11)
+	Deferrals                  int            // runs that ended deferred
+	DeferredAt                 time.Time      // when the last of them ended (the app's clock)
+}
+
+// Backoff between scheduled runs of a day whose last run was deferred: it
+// doubles from msBackoffFirst and stops growing at msBackoffMax, so a
+// person the HRIS cannot read costs one attempt per window, not one per
+// scheduler tick.
+const (
+	msBackoffFirst = time.Minute
+	msBackoffMax   = time.Hour
+)
+
+// msBackoff is the wait after the n-th deferred run (n >= 1).
+func msBackoff(n int) time.Duration {
+	w := msBackoffFirst
+	for i := 1; i < n && w < msBackoffMax; i++ {
+		w *= 2
+	}
+	return min(w, msBackoffMax)
 }
 
 // ---------------------------------------------------------------- index
@@ -465,6 +485,7 @@ func (a *App) runMilestonesLocked(actor, trigger string) (MilestoneRun, error) {
 	action := "milestone.run.completed"
 	if len(run.Deferred) > 0 {
 		action = "milestone.run.deferred"
+		done["at"] = a.now().UTC().Format(time.RFC3339Nano)
 	}
 	err = a.emit(core.Receipt{Action: action, ActorType: actorType(actor), ActorID: actorID(actor), Data: done})
 	return run, err
@@ -703,6 +724,9 @@ func (a *App) milestoneTick() {
 	if st.Completed || st.Closed || minute < a.milestones.runAt || minute > a.milestones.until {
 		return
 	}
+	if st.Deferrals > 0 && a.now().Before(st.DeferredAt.Add(msBackoff(st.Deferrals))) {
+		return // the last run was deferred; wait out its backoff window
+	}
 	_, _ = a.runMilestones("system:scheduler", "scheduled")
 }
 
@@ -804,6 +828,11 @@ func (a *App) applyMilestone(r core.Receipt) {
 		}
 	case "milestone.run.completed":
 		st.Completed = true
+	case "milestone.run.deferred":
+		st.Deferrals++
+		if t, err := time.Parse(time.RFC3339Nano, str(r.Data, "at")); err == nil {
+			st.DeferredAt = t
+		}
 	case "milestone.day.closed":
 		st.Closed = true
 	}

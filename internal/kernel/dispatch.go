@@ -92,7 +92,7 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 		return
 	}
 
-	key := core.IntentKey(c.ID, def.ID, e.Action, spec.IdentityArgs(args))
+	key := core.IntentKey(c.ID, stepKeyID(c, def.ID), e.Action, spec.IdentityArgs(args))
 	// Hold the intent for the whole dispatch: the tick reconciler (and a
 	// second dispatch of the same step) leaves it alone until it settles.
 	if !a.claimIntent(key) {
@@ -232,7 +232,7 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["ticket_id"] = factStr(c, "withdraw_ticket")
 		args["status"] = "closed"
 		args["note"] = "closed: the candidate withdrew before joining"
-	case "directory.disable", "directory.account.enable", "directory.account.delete":
+	case "directory.disable", "directory.account.enable", "directory.account.disable", "directory.account.delete":
 		args["email"] = emp.Email
 	case "directory.account.create":
 		// Created disabled; enabled on the joining day by its own step.
@@ -294,6 +294,18 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["probe"] = factStr(c, "canary_probe")
 	}
 	return args
+}
+
+// stepKeyID is the step id an intent key is built from. A step re-armed
+// after its effect was undone (an enabled account disabled again when the
+// date of joining moved later) runs in a new round, named by the case fact
+// "round:<step>": its intent is then a new one, never the earlier round's
+// committed intent mistaken for it.
+func stepKeyID(c *core.Case, stepID string) string {
+	if r := factStr(c, "round:"+stepID); r != "" {
+		return stepID + "#" + r
+	}
+	return stepID
 }
 
 func factStr(c *core.Case, k string) string {

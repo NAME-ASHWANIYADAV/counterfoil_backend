@@ -70,6 +70,15 @@
       "lag_seconds": 0,
       "params": {"path": "/directory/enable", "collection": "directory/users", "probe": "/directory/users/{field}", "probe_field": "email", "probe_status": "enabled"}
     },
+    "directory.account.disable": {
+      "identity_fields": ["employee_id"],
+      "write_fields": ["employee_id","email"],
+      "idempotency": "convergent",
+      "read_back": "state_probe",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/directory/account/disable", "collection": "directory/users", "probe": "/directory/users/{field}", "probe_field": "email", "probe_status": "disabled"}
+    },
     "mail.send": {
       "identity_fields": [],
       "write_fields": ["employee_id","type","name","email","due"],

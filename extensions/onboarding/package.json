@@ -1,9 +1,9 @@
 {
  "format": "counterfoil.package/v1",
  "name": "onboarding",
- "version": "2.1.0",
+ "version": "2.2.0",
  "service_line": "Joiner readiness",
- "description": "From a pending joiner in the HRIS to a ready first day: kit from the rules and confirmed by HR Ops, laptop ticket, account created disabled, joining mail, seat and access-card row in Admin's sheet with a note to Admin, readiness check, account enabled on the day; a DOJ change updates the ticket and the row, a withdrawal compensates each effect. Actions are vendor-neutral; integrations/bindings.json decides which system carries each. Ships inactive: a named HR administrator and a second person activate it after cfoil check passes.",
+ "description": "From a pending joiner in the HRIS to a ready first day: kit from the rules and confirmed by HR Ops, laptop ticket, account created disabled, joining mail, seat and access-card row in Admin's sheet with a note to Admin, readiness check, account enabled on the day; a DOJ change updates the ticket and the row (and disables an account already enabled, to be enabled again on the new date), a withdrawal compensates each effect. Actions are vendor-neutral; integrations/bindings.json decides which system carries each. Ships inactive: a named HR administrator and a second person activate it after cfoil check passes.",
  "steps": [
   {
    "id": "intake",
@@ -196,8 +196,25 @@
    }
   },
   {
-   "id": "ticket_cancel",
+   "id": "account_disable",
    "n": 14,
+   "title": "Account disabled again when the date of joining moves later after it was enabled",
+   "kind": "effect",
+   "auto": true,
+   "trigger": "joiner.doj_changed",
+   "depends_on": ["enable"],
+   "effect": {
+    "action": "directory.account.disable",
+    "target": "directory",
+    "read_back": {"strategy": "attributed", "collection": "directory/users"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "reversible"
+   }
+  },
+  {
+   "id": "ticket_cancel",
+   "n": 15,
    "title": "Laptop ticket closed with a note when the candidate withdraws",
    "kind": "effect",
    "auto": true,
@@ -214,7 +231,7 @@
   },
   {
    "id": "account_delete",
-   "n": 15,
+   "n": 16,
    "title": "Account deleted when the candidate withdraws",
    "kind": "effect",
    "auto": true,
@@ -231,7 +248,7 @@
   },
   {
    "id": "seat_card_cancel",
-   "n": 16,
+   "n": 17,
    "title": "Admin row set to Request = Cancelled when the candidate withdraws",
    "kind": "effect",
    "auto": true,
@@ -248,7 +265,7 @@
   },
   {
    "id": "close",
-   "n": 17,
+   "n": 18,
    "title": "Case closed with its closure statement",
    "kind": "rule",
    "impl": "close_case",

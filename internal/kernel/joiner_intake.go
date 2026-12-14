@@ -137,6 +137,16 @@ func (a *App) applyDOJChange(ev joinerEvent) bool {
 	}
 	newDOJ, _ := ev.Data["new"].(string)
 	nd, err := parseDate(newDOJ)
+	if err == nil && c.Status != core.CaseOpen && c.Facts["withdrawn"] != true &&
+		nd.After(a.today()) && caseStepStatus(c, "enable") == core.StepDone {
+		// The case closed with the account enabled; nothing reopens it on
+		// a guess. HR Ops decides.
+		a.openCaseInDoubt(c.ID, fmt.Sprintf(
+			"the date of joining moved to %s after the account was enabled and the case closed: the account is enabled before the joining day; disable it by hand or confirm the date with HR",
+			newDOJ))
+		a.markApplied(ev, "case closed with the account enabled: sent to HR Ops")
+		return true
+	}
 	if err != nil || c.Status != core.CaseOpen || newDOJ == factStr(c, "joining_date") {
 		a.markApplied(ev, "nothing to change")
 		return true
@@ -199,10 +209,86 @@ func (a *App) applyDOJChange(ev joinerEvent) bool {
 			a.runEffect(cc, def)
 		}
 	}
+	if nd.After(today) {
+		a.disableEarlyAccount(c.ID, inst, newDOJ)
+	}
 	a.replanAdminTask(c.ID)
 	a.markApplied(ev, "date of joining changed to "+newDOJ)
 	a.Evaluate(c.ID) // re-plans the dated steps' timers from the new DOJ
 	return true
+}
+
+// disableEarlyAccount (A1): the date of joining moved later than today
+// after the account was enabled. The account is disabled again through
+// the dispatch path (an intent, a read-back, a receipt), and the DOJ-gated
+// enable, with the readiness check before it, is re-armed for the new
+// date in a new round. An enable whose outcome is not established, or a
+// disable that cannot be confirmed, goes to HR Ops, and the enable is then
+// not re-armed: the account may still be enabled early.
+func (a *App) disableEarlyAccount(caseID, inst, newDOJ string) {
+	c, ok := a.Case(caseID)
+	if !ok {
+		return
+	}
+	if caseStepStatus(c, "enable") != core.StepDone {
+		if a.unsettledIntent(c.ID, "enable") {
+			a.openCaseInDoubt(c.ID, fmt.Sprintf(
+				"the date of joining moved to %s while the outcome of enabling the account is not established: the account may be enabled before the joining day; check the directory",
+				newDOJ))
+		}
+		return
+	}
+	def, ok := a.stepDef(c.ID, "account_disable@"+inst)
+	if !ok || def.Effect == nil {
+		a.openCaseInDoubt(c.ID, fmt.Sprintf(
+			"the date of joining moved to %s after the account was enabled, and this package has no step to disable it: the account is enabled before the joining day; disable it by hand",
+			newDOJ))
+		return
+	}
+	if caseStepStatus(c, def.ID) != core.StepDone {
+		a.setStep(c.ID, def.ID, core.StepRunning, "agent:dispatcher", false, "",
+			"date of joining moved to "+newDOJ+" after the account was enabled")
+		a.runEffect(c, def)
+		c, _ = a.Case(caseID)
+	}
+	if caseStepStatus(c, def.ID) != core.StepDone {
+		a.openCaseInDoubt(c.ID, fmt.Sprintf(
+			"the date of joining moved to %s after the account was enabled, and disabling it could not be confirmed: the account may be enabled before the joining day; check the directory and disable it by hand",
+			newDOJ))
+		return
+	}
+	round := 1
+	if r, err := strconv.Atoi(factStr(c, "round:enable")); err == nil {
+		round = r
+	}
+	if err := a.emit(core.Receipt{
+		CaseID: c.ID, Action: "case.updated", ActorType: "system", ActorID: "intake",
+		Data: map[string]any{"facts": map[string]any{"round:enable": strconv.Itoa(round + 1)},
+			"note": "account disabled again: it is enabled on the new date of joining " + newDOJ},
+	}); err != nil {
+		return
+	}
+	for _, id := range []string{"day1_check", "enable"} {
+		a.setStep(c.ID, id, core.StepPending, "system:intake", false, "",
+			"re-armed: the date of joining moved to "+newDOJ)
+	}
+}
+
+// openCaseInDoubt opens an HR Ops item on a case, tied to no step.
+func (a *App) openCaseInDoubt(caseID, reason string) {
+	it := core.InDoubtItem{
+		ID: fmt.Sprintf("ID-%04d", a.next("indoubt")), CaseID: caseID, OwnerRole: "hrops", Open: true,
+		Created: time.Now().UTC(), Reason: reason,
+	}
+	_ = a.emit(core.Receipt{CaseID: caseID, Action: "indoubt.opened", ActorType: "system", ActorID: "intake",
+		Data: map[string]any{"item": it, "reason": it.Reason}})
+}
+
+func caseStepStatus(c *core.Case, stepID string) core.StepStatus {
+	if st := c.Steps[stepID]; st != nil {
+		return st.Status
+	}
+	return ""
 }
 
 // dojChangeInstance is the step-instance suffix for one DOJ change.

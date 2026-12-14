@@ -116,6 +116,21 @@ joiner red for HR Ops, and a card number on two people is flagged. Sign in as **
 Gill** (Admin desk, **7741**) to see only her rows. The case closes with its own closure statement. The new joiner now has a profile under *People* whose live panels
 honestly show "no account yet" until IT provisions them.
 
+### Journey B · an offer signed, written back, and a joiner opens (2 min)
+
+Sign in as **Dev** (HR Ops) → *People* → **Draft an offer**; the rendered document's
+SHA-256 is what **Meera** (HR Admin) approves under RSV-2, and only then does the
+envelope go out through the `esign` binding (found by our reference before any send).
+Mark it signed in the e-signature stand-in (`POST /admin/esign/envelopes/{id}/status?status=completed`):
+the signed Connect webhook is a hint, the envelope is read back, the combined signed PDF is
+downloaded, hashed and stored, and the Darwinbox stand-in is written (`hris.offer.update`,
+read back by Associate ID). The next intake poll raises `joiner.pending` and **JOIN-&lt;id&gt;**
+opens: Journey A starts from Journey B's verified effect. For the edge cases, try
+`status=declined&reason=…`, `status=expired` or `status=bounced` (each goes to Dev, by
+name, with the reason; a bounce is fixed by correcting the same envelope), or withdraw or
+re-render the offer from its edit page: every void and correction is its own RSV-2
+decision. Drills B1–B11 are the `TestB*` tests in `internal/kernel`.
+
 ## 7 · The audit room
 
 Sign in as **A. Kumar** → *Audit room* → click any receipt number in the chain: the

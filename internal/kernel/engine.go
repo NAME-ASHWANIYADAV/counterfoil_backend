@@ -551,6 +551,17 @@ func (a *App) ResolveInDoubt(itemID, userID, resolution, note string) error {
 	if !ok || (u.Role != item.OwnerRole && u.Role != "hrops") {
 		return fmt.Errorf("this item belongs to the %s role", item.OwnerRole)
 	}
+	if item.StepID == "" {
+		// Not tied to a step (an HRIS contradiction): a person's look is the
+		// whole resolution; there is nothing to retry or mark done.
+		if resolution == "retry" {
+			return fmt.Errorf("nothing to retry on this item")
+		}
+		return a.emit(core.Receipt{
+			Action: "indoubt.resolved", ActorType: "human", ActorID: userID,
+			Data: map[string]any{"item_id": item.ID, "resolution": resolution, "note": note},
+		})
+	}
 	def := a.mustStepDef(item.CaseID, item.StepID)
 	// A reserved decision can never be closed or cancelled by hand from
 	// the in-doubt queue: that would be a person other than the named

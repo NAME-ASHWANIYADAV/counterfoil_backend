@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"time"
 
@@ -19,6 +20,24 @@ func (a *App) IngestEvent(ev intake.Event) error {
 		return nil
 	}
 	caseID := intake.CaseID(ev)
+	if ev.Type == intake.SeparationContradiction {
+		// S12: in doubt goes to HR Ops, and no exit action is taken. The
+		// item has no case or step: there is nothing to retry or mark done.
+		// It is opened before the event is receipted, so a failure between
+		// the two leaves a duplicate item rather than a lost one.
+		it := core.InDoubtItem{
+			ID: fmt.Sprintf("ID-%04d", a.next("indoubt")), OwnerRole: "hrops", Open: true,
+			Created: time.Now().UTC(),
+			Reason: "HRIS record " + ev.AssociateID + " is on notice and also has a separation revoke reason; " +
+				"no exit actions were started. Confirm with HR which is true.",
+		}
+		if err := a.emit(core.Receipt{
+			Action: "indoubt.opened", ActorType: "system", ActorID: "intake",
+			Data: map[string]any{"item": it, "reason": it.Reason},
+		}); err != nil {
+			return err
+		}
+	}
 	return a.emit(core.Receipt{
 		CaseID: caseID, Action: "hris.event", ActorType: "system", ActorID: "intake",
 		Data: map[string]any{

@@ -230,3 +230,30 @@ func TestCursorFollowsServerClock(t *testing.T) {
 		t.Fatalf("emitted = %v", types(r.emitted))
 	}
 }
+
+// S12: on notice AND a revoke reason is contradictory; it goes to HR Ops
+// and never starts an exit.
+func TestContradictoryNoticeIsNotSeparationApproved(t *testing.T) {
+	cur := hris.Associate{ID: "53264", Status: "Active", IsOnNotice: true,
+		SeparationApproved: day(2026, 11, 20), DateOfExit: day(2027, 1, 19),
+		SeparationRevokeReason: "Retained"}
+	for name, prev := range map[string]*hris.Associate{"first sight": nil, "after clean": {ID: "53264", Status: "Active"}} {
+		evs := Diff(prev, cur)
+		for _, e := range evs {
+			if e.Type == SeparationApproved {
+				t.Fatalf("%s: contradictory record produced separation.approved: %+v", name, evs)
+			}
+		}
+		if len(evs) != 1 || evs[0].Type != SeparationContradiction {
+			t.Fatalf("%s: events = %+v, want one %s", name, evs, SeparationContradiction)
+		}
+		if _, leaked := evs[0].Data["reason"]; leaked {
+			t.Fatal("free-text revoke reason must not be copied into Data")
+		}
+	}
+	// Polled again unchanged: same key (dedupes), no new event.
+	again := Diff(&cur, cur)
+	if len(again) != 0 {
+		t.Fatalf("unchanged contradictory record re-emitted: %+v", again)
+	}
+}

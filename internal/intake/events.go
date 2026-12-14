@@ -20,6 +20,9 @@ const (
 	SeparationLWDChanged = "separation.lwd_changed"
 	SeparationRevoked    = "separation.revoked"
 	SeparationTerminated = "separation.terminated"
+	// SeparationContradiction: on notice and also carrying a revoke reason
+	// (rule S12). It never starts an exit; HR Ops decides.
+	SeparationContradiction = "separation.contradiction"
 )
 
 // Event is one change seen in the HRIS. Data holds dates as yyyy-mm-dd
@@ -53,6 +56,17 @@ func CaseID(ev Event) string {
 	return "EXIT-" + ev.AssociateID + "-" + strings.ReplaceAll(d, "-", "")
 }
 
+// cleanNotice is a person on notice with an approval date and no revoke
+// reason. A record that is on notice AND carries a revoke reason is
+// contradictory (S12) and is not a separation to act on.
+func cleanNotice(a hris.Associate) bool {
+	return a.IsOnNotice && !a.SeparationApproved.IsZero() && a.SeparationRevokeReason == ""
+}
+
+func contradictoryNotice(a hris.Associate) bool {
+	return a.IsOnNotice && !a.SeparationApproved.IsZero() && a.SeparationRevokeReason != ""
+}
+
 func ymd(t time.Time) string {
 	if t.IsZero() {
 		return ""
@@ -77,7 +91,8 @@ func Diff(prev *hris.Associate, cur hris.Associate) []Event {
 		return m
 	}
 	pendingNow := cur.Status == "Pending" && !cur.DOJ.IsZero()
-	onNotice := cur.IsOnNotice && !cur.SeparationApproved.IsZero()
+	onNotice := cleanNotice(cur)
+	contradiction := contradictoryNotice(cur)
 
 	if prev == nil {
 		if pendingNow {
@@ -85,6 +100,9 @@ func Diff(prev *hris.Associate, cur hris.Associate) []Event {
 		}
 		if onNotice {
 			out = append(out, event(SeparationApproved, id, ymd(cur.SeparationApproved)+"|"+ymd(cur.DateOfExit), sep(cur, nil)))
+		}
+		if contradiction {
+			out = append(out, event(SeparationContradiction, id, ymd(cur.SeparationApproved), sep(cur, nil)))
 		}
 		return out
 	}
@@ -100,7 +118,10 @@ func Diff(prev *hris.Associate, cur hris.Associate) []Event {
 	}
 
 	// Separations.
-	wasOnNotice := prev.IsOnNotice && !prev.SeparationApproved.IsZero()
+	wasOnNotice := cleanNotice(*prev)
+	if contradiction && !contradictoryNotice(*prev) && !wasOnNotice {
+		out = append(out, event(SeparationContradiction, id, ymd(cur.SeparationApproved), sep(cur, nil)))
+	}
 	switch {
 	case !prev.IsTerminated && cur.IsTerminated:
 		out = append(out, event(SeparationTerminated, id, ymd(cur.DateOfExit), sep(cur, nil)))

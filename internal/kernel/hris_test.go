@@ -85,3 +85,32 @@ func TestHeldEventsReleased(t *testing.T) {
 		t.Fatal("no hris.events.released receipt by the human")
 	}
 }
+
+func TestContradictionOpensInDoubtForHROps(t *testing.T) {
+	a := newFakeApp(t, fakeRegistry(t, adaptertest.New("fake", "itsm.ticket.create"), "itsm"), t.TempDir())
+	ev := intake.Event{
+		Key: intake.EventKey(intake.SeparationContradiction, "53264", "2026-11-20"), Type: intake.SeparationContradiction,
+		AssociateID: "53264", Data: map[string]any{"separation_approved": "2026-11-20", "exit": "2027-01-19"},
+	}
+	for i := 0; i < 2; i++ {
+		if err := a.IngestEvent(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items := a.InDoubt(true)
+	if len(items) != 1 || items[0].OwnerRole != "hrops" {
+		t.Fatalf("in-doubt items = %+v, want one for hrops", items)
+	}
+	if items[0].CaseID != "" || items[0].StepID != "" {
+		t.Fatalf("contradiction item must not be tied to a case step: %+v", items[0])
+	}
+	if err := a.ResolveInDoubt(items[0].ID, "dev", "cancelled", "checked with HR"); err != nil {
+		t.Fatalf("hrops cannot close the item: %v", err)
+	}
+	if len(a.InDoubt(true)) != 0 {
+		t.Fatal("item still open after resolve")
+	}
+	if n := countAction(a, "hris.event"); n != 1 {
+		t.Fatalf("hris.event receipts = %d, want 1", n)
+	}
+}

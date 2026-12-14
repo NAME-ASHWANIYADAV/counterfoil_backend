@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -637,19 +638,86 @@ func (a *App) reassignLeaverWork(c *core.Case) {
 		}
 		a.mu.Unlock()
 		for _, ap := range aps {
+			// A reserved decision keeps its own approver rule: resolved
+			// again for that approval, never just the leaver's manager.
+			nto, nwhy := a.approvalSuccessor(ap, leaver)
+			if nto == "" {
+				a.openCaseInDoubt(ap.CaseID, fmt.Sprintf(
+					"approval %s (%s) is held by %s, whose access is off, and no one qualifies to take it (approver role, not the case's subject, opener or an earlier decider): it was not reassigned; HR Ops decides",
+					ap.ID, ap.ReservedID, a.userName(leaver)))
+				continue
+			}
 			_ = a.emit(core.Receipt{CaseID: ap.CaseID, StepID: ap.StepID, Action: "approval.reassigned", ActorType: "system",
-				ActorID: "kernel", Data: map[string]any{"approval_id": ap.ID, "from": leaver, "to": to, "why": why}})
+				ActorID: "kernel", Data: map[string]any{"approval_id": ap.ID, "from": leaver, "to": nto, "why": nwhy}})
 		}
 		for _, t := range tasks {
+			tto, twhy := to, why
+			if u, ok := a.User(tto); ok && u.EmpID != "" {
+				if tc, ok := a.Case(t.CaseID); ok && tc.EmployeeID == u.EmpID {
+					// Never the subject of the task's own case.
+					tto, twhy = a.taskOwner(core.Task{Role: "hrops"}), "the leaver's access is off; their manager is this case's subject: reassigned to HR Ops"
+				}
+			}
 			_ = a.emit(core.Receipt{CaseID: t.CaseID, StepID: t.StepID, Action: "task.reassigned", ActorType: "system",
-				ActorID: "kernel", Data: map[string]any{"task_id": t.ID, "from": leaver, "to": to, "why": why}})
+				ActorID: "kernel", Data: map[string]any{"task_id": t.ID, "from": leaver, "to": tto, "why": twhy}})
 		}
 	}
 	_ = a.emit(core.Receipt{CaseID: c.ID, Action: "case.updated", ActorType: "system", ActorID: "kernel",
 		Data: map[string]any{"facts": map[string]any{"work_reassigned": true}}})
 }
 
-// leaverSuccessor is who takes a leaver's work, and why.
+// approvalSuccessor resolves an approval's approver again without the
+// leaver: the reserved decision's own role (for a manager decision, a
+// manager in the case subject's reporting line), never the case's subject,
+// its opener or anyone who already decided on the case. "" when no one
+// qualifies.
+func (a *App) approvalSuccessor(ap core.Approval, leaver string) (string, string) {
+	rdef, ok := a.ReservedByID(ap.ReservedID)
+	c, cok := a.Case(ap.CaseID)
+	if !ok || !cok {
+		return "", ""
+	}
+	excluded := map[string]bool{leaver: true}
+	opener := ""
+	for _, r := range a.Receipts(0, c.ID) {
+		switch r.Action {
+		case "case.opened":
+			opener = r.ActorID
+		case "approval.decided":
+			excluded[r.ActorID] = true
+		}
+	}
+	eligible := func(u core.User) bool {
+		return !excluded[u.ID] && u.ID != opener && (u.EmpID == "" || (u.EmpID != c.EmployeeID && u.EmpID != opener))
+	}
+	users := a.Users()
+	sort.Slice(users, func(i, j int) bool { return users[i].ID < users[j].ID })
+	if rdef.ApproverRole == "manager" {
+		emp, _ := a.Employee(c.EmployeeID)
+		mid := emp.ManagerID
+		for hop := 0; hop < 4 && mid != "" && mid != c.EmployeeID; hop++ {
+			for _, u := range users {
+				if u.EmpID == mid && u.Role == "manager" && eligible(u) {
+					return u.ID, "the approver's access is off: reassigned to the next manager in the case's reporting line"
+				}
+			}
+			m, ok := a.Employee(mid)
+			if !ok {
+				break
+			}
+			mid = m.ManagerID
+		}
+		return "", ""
+	}
+	for _, u := range users {
+		if u.Role == rdef.ApproverRole && eligible(u) {
+			return u.ID, "the approver's access is off: reassigned to another holder of the " + rdef.ApproverRole + " role"
+		}
+	}
+	return "", ""
+}
+
+// leaverSuccessor is who takes a leaver's tasks, and why.
 func (a *App) leaverSuccessor(empID string) (string, string) {
 	emp, _ := a.Employee(empID)
 	mid := emp.ManagerID

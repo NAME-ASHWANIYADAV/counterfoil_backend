@@ -434,6 +434,9 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 	if u.PIN != pin {
 		return fmt.Errorf("re-authentication failed: wrong PIN")
 	}
+	if c, ok := a.Case(ap.CaseID); ok && u.EmpID != "" && u.EmpID == c.EmployeeID {
+		return fmt.Errorf("REFUSED: %s is the subject of case %s; no one decides a reserved decision on their own case", u.Name, ap.CaseID)
+	}
 	// Separation of duties: whoever opened the case cannot also decide
 	// its reserved approvals — the warrant needs a second named person.
 	for _, rr := range a.Receipts(0, ap.CaseID) {

@@ -164,9 +164,17 @@ func (a *App) applyDOJChange(ev joinerEvent) bool {
 	} else {
 		facts["doj_non_working"] = ""
 	}
+	// The same ticket, updated: one instance per DOJ change. The instance
+	// names the change (new DOJ and event key), so a DOJ moved back to a
+	// date seen before updates the ticket again, while the same change
+	// re-applied after a restart finds its own intent and sends nothing.
+	inst := dojChangeInstance(newDOJ, ev.Key)
 	ticket := a.committedRef(c.ID, "it_ticket")
 	if ticket != "" {
 		facts["ticket_update_ticket"] = ticket
+		// The readiness check re-reads the ticket through this update's
+		// intent from now on: the create's values are superseded.
+		facts["current:it_ticket"] = "ticket_update@" + inst
 	}
 	if err := a.emit(core.Receipt{
 		CaseID: c.ID, Action: "case.updated", ActorType: "system", ActorID: "intake",
@@ -189,11 +197,6 @@ func (a *App) applyDOJChange(ev joinerEvent) bool {
 		_ = a.emit(core.Receipt{CaseID: c.ID, Action: "indoubt.opened", ActorType: "system", ActorID: "intake",
 			Data: map[string]any{"item": it, "reason": it.Reason}})
 	}
-	// The same ticket, updated: one instance per DOJ change. The instance
-	// names the change (new DOJ and event key), so a DOJ moved back to a
-	// date seen before updates the ticket again, while the same change
-	// re-applied after a restart finds its own intent and sends nothing.
-	inst := dojChangeInstance(newDOJ, ev.Key)
 	if ticket != "" {
 		if def, ok := a.stepDef(c.ID, "ticket_update@"+inst); ok && def.Effect != nil {
 			cc, _ := a.Case(c.ID)
@@ -263,7 +266,7 @@ func (a *App) disableEarlyAccount(caseID, inst, newDOJ string) {
 	}
 	if err := a.emit(core.Receipt{
 		CaseID: c.ID, Action: "case.updated", ActorType: "system", ActorID: "intake",
-		Data: map[string]any{"facts": map[string]any{"round:enable": strconv.Itoa(round + 1)},
+		Data: map[string]any{"facts": map[string]any{"round:enable": strconv.Itoa(round + 1), "current:account": def.ID},
 			"note": "account disabled again: it is enabled on the new date of joining " + newDOJ},
 	}); err != nil {
 		return

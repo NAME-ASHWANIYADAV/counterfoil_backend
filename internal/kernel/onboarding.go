@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"counterfoil/internal/adapters"
 	"counterfoil/internal/core"
 )
 
@@ -398,10 +399,13 @@ func (a *App) onboardingRecordsCheck(emp core.Employee) (ok bool, summary string
 	}
 }
 
-// day1Check re-checks readiness against what each step actually proved:
-// every provisioning effect the joiner is eligible for must stand at
-// attributed evidence. It reads the case's own step evidence, which was
-// itself set by read-back against the targets.
+// day1Check (spec §5A step 7) re-checks readiness on DOJ-1 against each
+// system's own record, not against stored evidence: every provisioning
+// effect the joiner is eligible for is read back again through its bound
+// adapter, by the step's current intent. After a DOJ change that is the
+// intent carrying the latest values (the ticket update, the account
+// disable), never a create intent those values superseded. Applied at the
+// evidence the step requires is ready; not applied or unknown is not.
 func (a *App) day1Check(c *core.Case) (ok bool, summary string) {
 	need := []string{"it_ticket", "account", "welcome_mail"}
 	var bad, skipped []string
@@ -411,22 +415,54 @@ func (a *App) day1Check(c *core.Case) (ok bool, summary string) {
 			skipped = append(skipped, id)
 			continue
 		}
-		if st == nil || st.Status != core.StepDone || st.Evidence != core.EvAttributed {
+		if st == nil || st.Status != core.StepDone {
 			ev := "missing"
 			if st != nil {
-				ev = fmt.Sprintf("%s/%s", st.Status, st.Evidence)
+				ev = string(st.Status)
 			}
 			bad = append(bad, id+" ("+ev+")")
+			continue
+		}
+		if why := a.rereadStep(c, id); why != "" {
+			bad = append(bad, id+" ("+why+")")
 		}
 	}
 	if len(bad) > 0 {
 		return false, "not ready: " + strings.Join(bad, ", ")
 	}
-	sum := "ticket, account and joining mail confirmed in each system's own records (attributed)"
+	sum := "ticket, account and joining mail re-read in each system's own records on the day before joining (attributed)"
 	if len(skipped) > 0 {
 		sum += "; not applicable: " + strings.Join(skipped, ", ")
 	}
 	return true, sum
+}
+
+// rereadStep reads a provisioning step's target again through its current
+// intent and returns why it is not ready, or "" when it is.
+func (a *App) rereadStep(c *core.Case, stepID string) string {
+	cur := firstNonEmpty(factStr(c, "current:"+stepID), stepID)
+	var in core.Intent
+	found := false
+	for _, x := range a.ledger.All() { // ordered by last update
+		if x.CaseID == c.ID && x.StepID == cur {
+			in, found = x, true
+		}
+	}
+	if !found {
+		return "no intent on record for " + cur
+	}
+	def, ok := a.stepDef(c.ID, cur)
+	if !ok || def.Effect == nil {
+		return "no effect step " + cur
+	}
+	verdict, evidence, _, note := a.readBackWithLag(in, def)
+	switch {
+	case verdict != adapters.StateApplied:
+		return fmt.Sprintf("re-read %s: %s: %s", cur, verdict, note)
+	case !evidenceAtLeast(evidence, def.Effect.RequiredEvidence):
+		return fmt.Sprintf("re-read %s: evidence %s below %s", cur, evidence, def.Effect.RequiredEvidence)
+	}
+	return ""
 }
 
 // SurveyRecord is one submission in the survey side store. Like chat,

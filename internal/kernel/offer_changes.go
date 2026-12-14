@@ -79,6 +79,9 @@ func (a *App) WithdrawOffer(caseID, byUserID, reason string) error {
 	if st := c.Steps["approve_send"]; st != nil && st.Status == core.StepRunning {
 		return fmt.Errorf("the envelope is being sent right now; withdraw once it is out")
 	}
+	if err := a.refuseIfCompleted(c, "withdrawal", byUserID); err != nil {
+		return err
+	}
 	facts := map[string]any{"withdraw_reason": reason, "withdrawn_by": byUserID}
 	live := envelopeOut(c) && envelopeLive(factStr(c, "envelope_status"))
 	if live {
@@ -113,6 +116,9 @@ func (a *App) ReviseOffer(caseID, byUserID string, d OfferDraft) error {
 	}
 	if st := c.Steps["signature"]; st != nil && st.Status == core.StepDone {
 		return fmt.Errorf("REFUSED: %s is already signed; a revision now is a new offer", caseID)
+	}
+	if err := a.refuseIfCompleted(c, "revision", byUserID); err != nil {
+		return err
 	}
 	d.AssociateID = c.EmployeeID
 	d, err = a.cleanDraft(d)
@@ -170,6 +176,9 @@ func (a *App) CorrectOfferAddress(caseID, byUserID, email string) error {
 	if !envelopeOut(c) || !envelopeLive(factStr(c, "envelope_status")) {
 		return fmt.Errorf("REFUSED: %s has no envelope awaiting signature to correct", caseID)
 	}
+	if factStr(c, "signer_status") != "autoresponded" {
+		return fmt.Errorf("REFUSED: the email for %s has not bounced; an address is corrected only after a bounce", caseID)
+	}
 	email = strings.ToLower(strings.TrimSpace(email))
 	if !strings.Contains(email, "@") {
 		return fmt.Errorf("the address does not look like an address")
@@ -180,9 +189,6 @@ func (a *App) CorrectOfferAddress(caseID, byUserID, email string) error {
 	if owner := a.contactOwner(email); owner != "" && owner != c.EmployeeID {
 		return fmt.Errorf("possible duplicate record: the personal address is already on file for %s", owner)
 	}
-	if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: caseID, PersonalEmail: email}); err != nil {
-		return err
-	}
 	n := 1
 	for id := range c.Steps {
 		if strings.HasPrefix(id, "correct@") {
@@ -190,13 +196,94 @@ func (a *App) CorrectOfferAddress(caseID, byUserID, email string) error {
 		}
 	}
 	step := "correct@c" + strconv.Itoa(n)
+	// The requested address is held apart from the contacts on file until
+	// HR Admin grants the correction (onChangeDecided).
+	if err := a.pendingContacts.Append(pendingContact{CaseID: caseID, Step: step, PersonalEmail: email}); err != nil {
+		return err
+	}
 	if err := a.emit(core.Receipt{CaseID: caseID, Action: "case.updated", ActorType: "human", ActorID: byUserID,
 		Data: map[string]any{"facts": map[string]any{"pending_action": "address correction", "correct_step": step,
-			"personal_email_hash": core.Hash([]byte(email))},
-			"note": "signer address corrected by HR Ops (kept out of receipts; bound by hash)"}}); err != nil {
+			"correct_email_hash": core.Hash([]byte(email))},
+			"note": "signer address correction requested by HR Ops (kept out of receipts; bound by hash)"}}); err != nil {
 		return err
 	}
 	return a.startChange(caseID, step)
+}
+
+// pendingContact is an address correction awaiting HR Admin.
+type pendingContact struct {
+	CaseID        string `json:"case_id"`
+	Step          string `json:"step"`
+	PersonalEmail string `json:"personal_email"`
+}
+
+// pendingEmail is the address a correction step requested.
+func (a *App) pendingEmail(caseID, step string) string {
+	recs, _ := core.ReadAll[pendingContact](a.pendingContacts.Path())
+	for _, r := range recs {
+		if r.CaseID == caseID && r.Step == step {
+			return r.PersonalEmail
+		}
+	}
+	return ""
+}
+
+// maskEmail shows an address so a person can check it without the
+// receipts holding it: r***@d***.example.
+func maskEmail(email string) string {
+	local, domain, ok := strings.Cut(email, "@")
+	if !ok || local == "" || domain == "" {
+		return "***"
+	}
+	host, tld := domain, ""
+	if i := strings.LastIndexByte(domain, '.'); i > 0 {
+		host, tld = domain[:i], domain[i:]
+	}
+	return local[:1] + "***@" + host[:1] + "***" + tld
+}
+
+// onChangeDecided runs when HR Admin decides an RSV-2 change on an offer.
+// A granted correction puts the new address on file before the envelope
+// is corrected; a rejected change ends the request, so HR Ops can make
+// another.
+func (a *App) onChangeDecided(ap *core.Approval, granted bool, by string) error {
+	c, ok := a.Case(ap.CaseID)
+	if !ok || c.Package != "offers" {
+		return nil
+	}
+	isCorrect := strings.HasPrefix(ap.StepID, "correct@")
+	switch {
+	case granted && isCorrect:
+		email := a.pendingEmail(c.ID, ap.StepID)
+		if email == "" {
+			return fmt.Errorf("the requested address for %s is not on record", ap.StepID)
+		}
+		if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email}); err != nil {
+			return err
+		}
+		return a.emit(core.Receipt{CaseID: c.ID, StepID: ap.StepID, Action: "case.updated", ActorType: "human", ActorID: by,
+			Data: map[string]any{"facts": map[string]any{"personal_email_hash": core.Hash([]byte(email))},
+				"note": "corrected signer address on file, granted under RSV-2"}})
+	case !granted && (isCorrect || strings.HasPrefix(ap.StepID, "void@")) && factStr(c, "pending_action") != "":
+		return a.emit(core.Receipt{CaseID: c.ID, StepID: ap.StepID, Action: "case.updated", ActorType: "human", ActorID: by,
+			Data: map[string]any{"facts": map[string]any{"pending_action": "", "correct_step": "", "void_step": ""},
+				"note": "the change was rejected by HR Admin; nothing was sent"}})
+	}
+	return nil
+}
+
+// refuseIfCompleted refuses a change to an offer whose envelope is
+// completed in the record we hold, even if its step has not settled, and
+// sends the case to its named owner.
+func (a *App) refuseIfCompleted(c *core.Case, what, by string) error {
+	if factStr(c, "envelope_status") != "completed" {
+		return nil
+	}
+	if st := c.Steps["signature"]; st == nil || st.Status != core.StepInDoubt {
+		a.toOwner(c.ID, "signature", fmt.Sprintf("envelope %s is completed: the candidate signed; a %s requested by %s was refused and nothing was voided — HR decides",
+			factStr(c, "envelope_id"), what, a.userName(by)))
+	}
+	return fmt.Errorf("REFUSED: %s is completed (the candidate signed); a %s now goes to HR to decide", c.ID, what)
 }
 
 // offerFollowUp moves an offer on once a change HR Admin approved has

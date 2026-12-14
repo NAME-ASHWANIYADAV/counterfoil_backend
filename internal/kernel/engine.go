@@ -479,6 +479,9 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 		return err
 	}
 	if !approve {
+		if err := a.onChangeDecided(ap, false, userID); err != nil {
+			return err
+		}
 		a.setStep(ap.CaseID, ap.StepID, core.StepDone, userID, true, "", "rejected: "+reason)
 		a.openInDoubt(ap.CaseID, ap.StepID, "", "hrops",
 			fmt.Sprintf("%s rejected by %s: %s", ap.ReservedID, a.userName(userID), reason), nil)
@@ -508,6 +511,9 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 				"buyout": args["notice_buyout"] == true,
 				"facts":  map[string]any{"buyout_amount": args["buyout_amount_inr"]}},
 		})
+	}
+	if err := a.onChangeDecided(ap, true, userID); err != nil {
+		return err
 	}
 	def := a.mustStepDef(ap.CaseID, ap.StepID)
 	if def.Effect != nil {

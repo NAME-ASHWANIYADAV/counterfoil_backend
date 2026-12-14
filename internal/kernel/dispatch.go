@@ -329,7 +329,7 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["offer_ref"] = c.ID
 		args["envelope_id"] = factStr(c, "envelope_id")
 		args["signer_name"] = factStr(c, "candidate_name")
-		args["signer_email"] = a.offerEmail(c.ID)
+		args["signer_email"] = a.pendingEmail(c.ID, factStr(c, "correct_step"))
 	}
 	return args
 }

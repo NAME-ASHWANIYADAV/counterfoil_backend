@@ -311,7 +311,7 @@ func (a *App) readEnvelopeLocked(caseID, via string) {
 	case status == "completed":
 		a.markStepDone(caseID, a.mustStepDef(caseID, "signature"), "agent:esign_watch", false, core.EvAttributed,
 			"completed in the e-signature system's own record (read back by envelope id; the envelope carries our reference)")
-	case status == "voided" && pending != "" && strings.Contains(str(rec, "voidedReason"), "cfoil_ref:"):
+	case status == "voided" && a.ourVoid(c, str(rec, "voidedReason")):
 		// Our own void, approved under RSV-2: its step settles the case.
 	case status == "declined" || status == "voided" || status == "expired":
 		why := ""
@@ -330,6 +330,22 @@ func (a *App) readEnvelopeLocked(caseID, via string) {
 		a.toOwner(caseID, "signature", fmt.Sprintf(
 			"the email for envelope %s bounced: HR Ops corrects the candidate's address and the same envelope is corrected and resent (RSV-2)", env))
 	}
+}
+
+// ourVoid reports whether a void is this case's own: its void step's
+// intent committed and the reason carries that intent's exact reference.
+func (a *App) ourVoid(c *core.Case, reason string) bool {
+	vs := factStr(c, "void_step")
+	if vs == "" {
+		return false
+	}
+	for _, in := range a.ledger.All() {
+		if in.CaseID == c.ID && in.StepID == vs && in.State == core.IntentCommitted &&
+			strings.Contains(reason, esign.FieldRef+":"+core.Short(in.Key)) {
+			return true
+		}
+	}
+	return false
 }
 
 // signerState reads the first signer's status and decline reason.

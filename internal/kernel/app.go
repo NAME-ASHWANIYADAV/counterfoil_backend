@@ -97,16 +97,17 @@ type App struct {
 
 	router *Router
 
-	calendar *Calendar         // working days (rules/calendar.json)
-	timers   map[string]*Timer // rebuilt from timer receipts on replay
-	timerMu  sync.Mutex        // serialises firing
-	esc      *EscalationRules  // ladder timings (rules/escalation.json)
-	acked    map[string]bool   // task ids acknowledged by their owner
-	joiners  *JoinerRules      // kit rules and eligibility (rules/joiners.json); nil if absent
-	contacts *core.Log         // personal contact details: kept out of receipts
-	offers   *OfferTemplates   // offer letter templates (rules/offers.json); nil if absent
-	docs     DocStore          // rendered documents by hash (out of the receipts)
-	signed   DocStore          // signed combined PDFs by hash (out of the receipts)
+	calendar        *Calendar         // working days (rules/calendar.json)
+	timers          map[string]*Timer // rebuilt from timer receipts on replay
+	timerMu         sync.Mutex        // serialises firing
+	esc             *EscalationRules  // ladder timings (rules/escalation.json)
+	acked           map[string]bool   // task ids acknowledged by their owner
+	joiners         *JoinerRules      // kit rules and eligibility (rules/joiners.json); nil if absent
+	contacts        *core.Log         // personal contact details: kept out of receipts
+	pendingContacts *core.Log         // requested address corrections, on file only once granted
+	offers          *OfferTemplates   // offer letter templates (rules/offers.json); nil if absent
+	docs            DocStore          // rendered documents by hash (out of the receipts)
+	signed          DocStore          // signed combined PDFs by hash (out of the receipts)
 
 	hrisSrc     HRISSource      // associate lookups for joiner intake; nil when none
 	joinerQueue []joinerEvent   // joiner events in receipt order (rebuilt on replay)
@@ -183,8 +184,12 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	pendingContacts, err := core.OpenLog(filepath.Join(cfg.DataDir, "contacts_pending.jsonl"))
+	if err != nil {
+		return nil, err
+	}
 	a := &App{
-		cfg: cfg, chain: chain, ledger: led, chat: chat, svy: svy, contacts: contacts,
+		cfg: cfg, chain: chain, ledger: led, chat: chat, svy: svy, contacts: contacts, pendingContacts: pendingContacts,
 		adapters: reg, faults: faults,
 		users: map[string]core.User{}, employees: map[string]core.Employee{},
 		packages: map[string]*Package{}, cases: map[string]*core.Case{},
@@ -235,7 +240,7 @@ func New(cfg Config) (*App, error) {
 
 // Close releases the open log files.
 func (a *App) Close() error {
-	return errors.Join(a.chain.Close(), a.ledger.Close(), a.chat.Close(), a.svy.Close(), a.contacts.Close())
+	return errors.Join(a.chain.Close(), a.ledger.Close(), a.chat.Close(), a.svy.Close(), a.contacts.Close(), a.pendingContacts.Close())
 }
 
 func (a *App) loadStatics() error {

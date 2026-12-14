@@ -283,3 +283,95 @@ func TestB11RevisedAfterDeclineNeedsNoVoid(t *testing.T) {
 		t.Fatal("the decline item is still open after the revision superseded it")
 	}
 }
+
+// A correction is allowed only after a bounce; the approver sees the new
+// address masked; the address is on file only once HR Admin grants the
+// correction, and a rejection leaves the old one on file.
+func TestCorrectionFailsClosed(t *testing.T) {
+	e := newHookEnv(t)
+	id, env := e.sent(t)
+	if err := e.a.CorrectOfferAddress(id, "dev", "other@mail.example"); err == nil {
+		t.Fatal("an address was corrected on an envelope that did not bounce")
+	}
+	e.admin(t, "/admin/esign/envelopes/"+env+"/status?status=bounced")
+	const fixed = "rahul.new@domain.example"
+	if err := e.a.CorrectOfferAddress(id, "dev", fixed); err != nil {
+		t.Fatal(err)
+	}
+	ap := openApproval(e.a, id)
+	shown := ""
+	for _, f := range ap.Facts {
+		shown += f.Value + " "
+	}
+	if !strings.Contains(shown, "r***@d***.example") || strings.Contains(shown, fixed) {
+		t.Fatalf("approver facts %q: want the new address masked", shown)
+	}
+	if got := e.a.offerEmail(id); got != offerDraft().PersonalEmail {
+		t.Fatalf("the new address is on file before HR Admin granted it: %q", got)
+	}
+	if err := e.a.DecideApproval(ap.ID, "meera", "5529", false, nil, "not the candidate's address"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.a.offerEmail(id); got != offerDraft().PersonalEmail {
+		t.Fatalf("a rejected correction changed the address on file: %q", got)
+	}
+	if owner := e.a.contactOwner(fixed); owner != "" {
+		t.Fatalf("a rejected address is on file for %s", owner)
+	}
+	// After the rejection HR Ops can request another correction.
+	if err := e.a.CorrectOfferAddress(id, "dev", "asha.v@mail.example"); err != nil {
+		t.Fatalf("a second correction after a rejection: %v", err)
+	}
+	approveOpen(t, e.a, id)
+	waitFor(t, "the signature awaited again", func() bool { return stepStatus(e.a, id, "signature") == core.StepRunning })
+	if got := e.a.offerEmail(id); got != "asha.v@mail.example" {
+		t.Fatalf("granted address not on file: %q", got)
+	}
+}
+
+// A completed envelope whose step has not settled cannot be revised or
+// withdrawn: the request is refused and the case goes to its named owner.
+func TestReviseOrWithdrawRefusedOnceCompleted(t *testing.T) {
+	e := newHookEnv(t)
+	id, _ := e.sent(t)
+	_ = e.a.emit(core.Receipt{CaseID: id, Action: "case.updated", ActorType: "agent", ActorID: "test",
+		Data: map[string]any{"facts": map[string]any{"envelope_status": "completed"}}})
+	if err := e.a.WithdrawOffer(id, "dev", "role closed"); err == nil {
+		t.Fatal("a completed offer was withdrawn")
+	}
+	d := offerDraft()
+	d.MonthlyGross = 130000
+	if err := e.a.ReviseOffer(id, "dev", d); err == nil {
+		t.Fatal("a completed offer was revised")
+	}
+	it := itemFor(e.a, id, "signature")
+	if it == nil || it.OwnerID != "dev" || !strings.Contains(it.Reason, "completed") {
+		t.Fatalf("item %+v: want the named owner and the completion", it)
+	}
+	if openApproval(e.a, id) != nil {
+		t.Fatal("an approval was opened for a completed offer")
+	}
+}
+
+// A void is ours only when this case's void step committed and the reason
+// carries its exact reference; any other void (even one with some other
+// cfoil_ref) goes to the named owner with its reason.
+func TestForeignVoidGoesToOwner(t *testing.T) {
+	e := newHookEnv(t)
+	id, env := e.sent(t)
+	if err := e.a.WithdrawOffer(id, "dev", "role closed"); err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest("PUT", e.mocks+"/esign/restapi/v2.1/accounts/standin-account/envelopes/"+env,
+		strings.NewReader(`{"status":"voided","voidedReason":"sender cleanup [cfoil_ref:0123456789ab]"}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	e.a.readEnvelope(id, "test")
+	it := itemFor(e.a, id, "signature")
+	if it == nil || it.OwnerID != "dev" || !strings.Contains(it.Reason, "sender cleanup") {
+		t.Fatalf("item %+v: want the foreign void with its reason for the named owner", it)
+	}
+}

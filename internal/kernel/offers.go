@@ -265,7 +265,7 @@ func (a *App) offerApproval(c *core.Case, def StepDef) (map[string]any, []core.F
 	case "esign.envelope.correct":
 		return req, []core.Fact{cand,
 			{Label: "Envelope", Value: factStr(c, "envelope_id") + ": the same envelope is corrected and resent; nothing new is created", Source: "e-signature system"},
-			{Label: "New signer address", Value: "sha256 " + core.Short(factStr(c, "personal_email_hash")) + " (the email to the earlier address bounced)", Source: "contacts store, entered by HR Ops"},
+			{Label: "New signer address", Value: maskEmail(a.pendingEmail(c.ID, factStr(c, "correct_step"))) + " (sha256 " + core.Short(factStr(c, "correct_email_hash")) + "); the email to the earlier address bounced", Source: "entered by HR Ops; on file only once you approve"},
 		}
 	}
 	facts := []core.Fact{

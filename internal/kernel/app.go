@@ -125,6 +125,7 @@ type App struct {
 
 	esignMu     sync.Mutex           // serialises webhook handling and envelope reads
 	docMu       sync.Mutex           // one signed-document download at a time
+	contactMu   sync.Mutex           // an address's owner check and its append to the contacts store, together
 	esignSeen   map[string]bool      // webhook keys already receipted (rebuilt on replay)
 	refusedWin  time.Time            // start of the current refusal window (memory)
 	refusedLeft int                  // refusals in that window not yet receipted

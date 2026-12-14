@@ -468,8 +468,13 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 			args["buyout_amount_inr"] = 0.0
 		}
 	}
+	// An offer change is checked, and a corrected address put on file,
+	// before anything records the grant; if the grant then cannot be
+	// recorded, it is unwound.
+	var undo func()
 	if approve {
-		if err := a.precheckChange(ap, userID); err != nil {
+		var err error
+		if undo, err = a.grantChange(ap, userID); err != nil {
 			return err
 		}
 	}
@@ -484,6 +489,9 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 			"request": req, "request_hash": core.MustHashCanon(req), "reason": reason,
 			"re_auth": "demo-pin (stand-in for IdP re-login, nonce = request hash)"},
 	}); err != nil {
+		if undo != nil {
+			a.unwindGrant(ap, undo, "the grant could not be recorded: "+err.Error())
+		}
 		return err
 	}
 	if !approve {
@@ -507,6 +515,9 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 		ActorID: userID,
 		Data:    map[string]any{"mandate": m},
 	}); err != nil {
+		if undo != nil {
+			a.unwindGrant(ap, undo, "the mandate could not be recorded: "+err.Error())
+		}
 		return err
 	}
 	// Apply the approved terms to the case, then release the effect the

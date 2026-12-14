@@ -308,10 +308,17 @@ func (a *App) applyRevision(c *core.Case) bool {
 		return refuse("the signer address the revision draft binds is not pending")
 	}
 	if email != "" {
-		if owner := a.contactOwner(email); owner != "" && owner != c.EmployeeID {
+		a.contactMu.Lock()
+		owner := a.contactOwner(email)
+		var err error
+		if owner == "" || owner == c.EmployeeID {
+			err = a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email})
+		}
+		a.contactMu.Unlock()
+		if owner != "" && owner != c.EmployeeID {
 			return refuse("its signer address is now on file for " + owner)
 		}
-		if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email}); err != nil {
+		if err != nil {
 			return false
 		}
 	}
@@ -491,16 +498,8 @@ func (a *App) onChangeDecided(ap *core.Approval, granted bool, by string) error 
 	isCorrect := strings.HasPrefix(ap.StepID, "correct@")
 	switch {
 	case granted && isCorrect:
+		// grantChange put the address on file before the grant was recorded.
 		email := a.pendingEmail(c.ID, ap.StepID)
-		if email == "" {
-			return fmt.Errorf("the requested address for %s is not on record", ap.StepID)
-		}
-		if owner := a.contactOwner(email); owner != "" && owner != c.EmployeeID {
-			return fmt.Errorf("REFUSED: the corrected address is now on file for %s", owner)
-		}
-		if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email}); err != nil {
-			return err
-		}
 		return a.emit(core.Receipt{CaseID: c.ID, StepID: ap.StepID, Action: "case.updated", ActorType: "human", ActorID: by,
 			Data: map[string]any{"facts": map[string]any{"personal_email_hash": core.Hash([]byte(email))},
 				"note": "corrected signer address on file, granted under RSV-2"}})
@@ -547,6 +546,57 @@ func (a *App) precheckChange(ap *core.Approval, by string) error {
 		}
 	}
 	return nil
+}
+
+// grantChange runs before HR Admin's grant of an offer change is
+// recorded. Under contactMu it makes the change's checks (precheckChange)
+// and, for a correction, puts the new address on file, so no other offer
+// can claim the address between the check and the grant. It returns how
+// to take the address back off file if the grant cannot be recorded.
+func (a *App) grantChange(ap *core.Approval, by string) (func(), error) {
+	c, ok := a.Case(ap.CaseID)
+	if !ok || c.Package != "offers" || !isOfferChangeStep(ap.StepID) {
+		return nil, nil
+	}
+	a.contactMu.Lock()
+	defer a.contactMu.Unlock()
+	if err := a.precheckChange(ap, by); err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(ap.StepID, "correct@") {
+		return func() {}, nil
+	}
+	email := a.pendingEmail(c.ID, ap.StepID)
+	if email == "" || core.Hash([]byte(email)) != factStr(c, "correct_email_hash") {
+		a.abandonChange(c.ID, "refused at the grant: the pending address is not the one the correction binds")
+		a.toOwner(c.ID, ap.StepID, "the address correction "+ap.StepID+" was not granted: the pending address is not the one requested; request another")
+		return nil, fmt.Errorf("REFUSED: the pending address for %s is not the one the correction binds", ap.StepID)
+	}
+	prev := a.offerEmail(c.ID)
+	if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email}); err != nil {
+		return nil, fmt.Errorf("the corrected address could not be put on file: %w", err)
+	}
+	return func() {
+		a.contactMu.Lock()
+		defer a.contactMu.Unlock()
+		_ = a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: email, Dropped: true})
+		_ = a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: c.ID, PersonalEmail: prev})
+	}, nil
+}
+
+// unwindGrant undoes a grant that could not be completely recorded: the
+// address taken back off file, unused mandates revoked, the approval
+// withdrawn, the change abandoned and the named owner told.
+func (a *App) unwindGrant(ap *core.Approval, undo func(), why string) {
+	undo()
+	a.revokeMandates(ap.CaseID, why)
+	if cur, ok := a.Approval(ap.ID); ok && cur.Status != core.ApprovalWithdrawn {
+		a.withdrawApproval(cur, why)
+	}
+	if c, ok := a.Case(ap.CaseID); ok && c.Package == "offers" {
+		a.abandonChange(ap.CaseID, why)
+		a.toOwner(ap.CaseID, ap.StepID, "the "+ap.StepID+" grant was unwound: "+why+"; request the change again")
+	}
 }
 
 // refuseIfCompleted refuses a change to an offer whose envelope is

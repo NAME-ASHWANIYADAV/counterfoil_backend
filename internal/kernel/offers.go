@@ -140,14 +140,18 @@ func (a *App) StartOffer(byUserID string, d OfferDraft) (string, error) {
 		}
 	}
 	id := fmt.Sprintf("%s%d", prefix, n)
-	if owner := a.contactOwner(d.PersonalEmail); owner != "" && owner != d.AssociateID {
-		return "", fmt.Errorf("possible duplicate record: the personal address is already on file for %s", owner)
-	}
 	hash, facts, err := a.renderOffer(id, d)
 	if err != nil {
 		return "", err
 	}
-	if err := a.contacts.Append(contactRecord{EmployeeID: d.AssociateID, CaseID: id, PersonalEmail: d.PersonalEmail}); err != nil {
+	a.contactMu.Lock()
+	if owner := a.contactOwner(d.PersonalEmail); owner != "" && owner != d.AssociateID {
+		a.contactMu.Unlock()
+		return "", fmt.Errorf("possible duplicate record: the personal address is already on file for %s", owner)
+	}
+	err = a.contacts.Append(contactRecord{EmployeeID: d.AssociateID, CaseID: id, PersonalEmail: d.PersonalEmail})
+	a.contactMu.Unlock()
+	if err != nil {
 		return "", err
 	}
 	facts["source"] = "offer drafted by HR Ops"
@@ -205,10 +209,16 @@ func (a *App) EditOffer(caseID, byUserID string, d OfferDraft) error {
 		return fmt.Errorf("nothing changed: the document is the same")
 	}
 	if a.offerEmail(caseID) != d.PersonalEmail {
-		if owner := a.contactOwner(d.PersonalEmail); owner != "" && owner != c.EmployeeID {
+		a.contactMu.Lock()
+		owner := a.contactOwner(d.PersonalEmail)
+		if owner == "" || owner == c.EmployeeID {
+			err = a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: caseID, PersonalEmail: d.PersonalEmail})
+		}
+		a.contactMu.Unlock()
+		if owner != "" && owner != c.EmployeeID {
 			return fmt.Errorf("possible duplicate record: the personal address is already on file for %s", owner)
 		}
-		if err := a.contacts.Append(contactRecord{EmployeeID: c.EmployeeID, CaseID: caseID, PersonalEmail: d.PersonalEmail}); err != nil {
+		if err != nil {
 			return err
 		}
 	}
@@ -311,7 +321,7 @@ func (a *App) offerEmail(caseID string) string {
 	recs, _ := core.ReadAll[contactRecord](a.contacts.Path())
 	out := ""
 	for _, r := range recs {
-		if r.CaseID == caseID {
+		if r.CaseID == caseID && !r.Dropped {
 			out = r.PersonalEmail
 		}
 	}

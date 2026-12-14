@@ -109,6 +109,8 @@ type contactRecord struct {
 	EmployeeID    string `json:"employee_id"`
 	CaseID        string `json:"case_id,omitempty"` // set for an offer's signer address: bound to that case only
 	PersonalEmail string `json:"personal_email"`
+	// Dropped takes an address back off file (a grant that was unwound).
+	Dropped bool `json:"dropped,omitempty"`
 }
 
 // OpenJoinerCase opens a joiner case. A case that already exists is left
@@ -274,12 +276,19 @@ func (a *App) upnTaken(upn, empID string) bool {
 // contacts store, or "".
 func (a *App) contactOwner(email string) string {
 	recs, _ := core.ReadAll[contactRecord](a.contacts.Path())
+	owner := ""
 	for _, r := range recs {
-		if strings.EqualFold(r.PersonalEmail, email) {
-			return r.EmployeeID
+		if !strings.EqualFold(r.PersonalEmail, email) {
+			continue
+		}
+		switch {
+		case r.Dropped && r.EmployeeID == owner:
+			owner = ""
+		case !r.Dropped && owner == "":
+			owner = r.EmployeeID
 		}
 	}
-	return ""
+	return owner
 }
 
 // personalEmail reads a joiner's personal address from the contacts store.
@@ -288,7 +297,7 @@ func (a *App) personalEmail(empID string) string {
 	recs, _ := core.ReadAll[contactRecord](a.contacts.Path())
 	out := ""
 	for _, r := range recs {
-		if r.EmployeeID == empID && r.CaseID == "" {
+		if r.EmployeeID == empID && r.CaseID == "" && !r.Dropped {
 			out = r.PersonalEmail
 		}
 	}

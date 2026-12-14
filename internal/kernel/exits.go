@@ -448,8 +448,31 @@ func (a *App) applyTermination(c *core.Case, ev joinerEvent) {
 			"hris_key": ev.Key, "note": "terminated in the HRIS: access goes off at once"}})
 	a.runNow(c.ID, "disable", "terminated in the HRIS: access off at once")
 	a.runNow(c.ID, "revoke_sessions", "terminated in the HRIS: access off at once")
+	// The card, the laptop and the clocks count from the termination
+	// date too: Admin's Revoke row is moved to it, and the final-wages
+	// clock runs from it, not from the later agreed date.
+	if c, ok := a.Case(c.ID); ok {
+		a.retimeExit(c, on, ev.Key, "terminated in the HRIS on "+on)
+	}
 	a.markApplied(ev, "terminated on "+on+": access off at once")
 	a.Evaluate(c.ID)
+}
+
+// retimeExit moves what counts from the exit date (exitDate) to it: the
+// open clocks, Admin's Revoke row, the laptop's ladder and Admin's task.
+func (a *App) retimeExit(c *core.Case, date, evKey, why string) {
+	a.retimeClocks(c)
+	if a.adminRowRef(c) != "" {
+		a.runNow(c.ID, "card_update@"+dojChangeInstance(date, evKey), why)
+	}
+	a.replanAdminTask(c.ID)
+	for _, id := range []string{"asset_declare", "asset_ack"} {
+		if t, ok := a.taskForStep(c.ID, id); ok && t.Open {
+			if due, ok := a.assetDue(c, a.mustStepDef(c.ID, id)); ok {
+				a.startEscalationFrom(t, a.ladderStart(due))
+			}
+		}
+	}
 }
 
 // applyLWDChange (D7): access-off, the Revoke row and the open clocks are
@@ -485,25 +508,16 @@ func (a *App) applyLWDChange(c *core.Case, ev joinerEvent) {
 		return
 	}
 	c, _ = a.Case(c.ID)
-	a.retimeClocks(c)
-	if a.adminRowRef(c) != "" {
-		a.runNow(c.ID, "card_update@"+dojChangeInstance(newLWD, ev.Key), "last working day changed to "+newLWD)
-	}
-	a.replanAdminTask(c.ID)
-	for _, id := range []string{"asset_declare", "asset_ack"} {
-		if t, ok := a.taskForStep(c.ID, id); ok && t.Open {
-			if due, ok := a.assetDue(c, a.mustStepDef(c.ID, id)); ok {
-				a.startEscalationFrom(t, a.ladderStart(due))
-			}
-		}
-	}
+	a.retimeExit(c, newLWD, ev.Key, "last working day changed to "+newLWD)
 	a.markApplied(ev, "last working day changed to "+newLWD)
 	a.Evaluate(c.ID) // re-plans the LWD-dated steps' timers
 }
 
-// retimeClocks moves each open clock of the case to the new LWD.
+// retimeClocks moves each open clock of the case to its exit date (the
+// new LWD, or the termination date).
 func (a *App) retimeClocks(c *core.Case) {
-	lwd, err := parseDate(c.BoundLWD)
+	start := exitDate(c)
+	lwd, err := parseDate(start)
 	if err != nil {
 		return
 	}
@@ -528,9 +542,13 @@ func (a *App) retimeClocks(c *core.Case) {
 			continue
 		}
 		nb := *ob
-		nb.DueDate, nb.StartDate, nb.Status = due, c.BoundLWD, core.ClockOpen
+		nb.DueDate, nb.StartDate, nb.Status = due, start, core.ClockOpen
+		note := "last working day changed in the HRIS"
+		if terminated(c) {
+			note = "terminated in the HRIS: the clock counts from the termination date"
+		}
 		_ = a.emit(core.Receipt{CaseID: c.ID, Action: "obligation.started", ActorType: "system",
-			Data: map[string]any{"obligation": nb, "retimed_from": ob.DueDate, "note": "last working day changed in the HRIS"}})
+			Data: map[string]any{"obligation": nb, "retimed_from": ob.DueDate, "note": note}})
 	}
 }
 

@@ -346,6 +346,9 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 			args["date"] = exitDate(c)
 			args["request"] = "Changed"
 			args["request_note"] = "last working day changed: revoke the card on " + exitDate(c)
+			if terminated(c) {
+				args["request_note"] = "terminated: revoke the card at once (" + exitDate(c) + ")"
+			}
 			break
 		}
 		args["ref"] = a.seatCardRef(c.ID)

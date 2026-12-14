@@ -47,7 +47,7 @@ type Server struct {
 
 func New(dataDir string, employeesPath string) (*Server, error) {
 	s := &Server{dir: dataDir, services: map[string]*Service{}, mux: http.NewServeMux()}
-	for _, name := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail", "sheet"} {
+	for _, name := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail", "chat", "sheet"} {
 		s.services[name] = &Service{Name: name, Collection: collectionOf(name),
 			Seen: map[string]string{}, Records: map[string]Record{}}
 	}
@@ -74,7 +74,7 @@ func collectionOf(name string) string {
 		return "cards"
 	case "payroll":
 		return "payments"
-	case "mail":
+	case "mail", "chat":
 		return "messages"
 	case "sheet":
 		return "requests"
@@ -160,6 +160,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /itsm/tickets/update", s.updateTicket)
 	s.mux.HandleFunc("POST /itsm/tickets/cancel", s.updateTicket)
 	s.mux.HandleFunc("POST /mail/messages", s.create("mail", "MSG"))
+	s.mux.HandleFunc("POST /chat/messages", s.create("chat", "CHT"))
 	s.mux.HandleFunc("POST /directory/users", s.createAccount)
 	s.mux.HandleFunc("POST /directory/disable", s.setStatus("directory", "email", "disabled", nil))
 	s.mux.HandleFunc("POST /directory/account/disable", s.setStatus("directory", "email", "disabled", Record{"enabled": false}))
@@ -172,7 +173,7 @@ func (s *Server) routes() {
 	s.esignRoutes()
 
 	// Reads: the other team's own records.
-	for _, svc := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail"} {
+	for _, svc := range []string{"itsm", "directory", "cards", "payroll", "canarysys", "mail", "chat"} {
 		name := svc
 		col := collectionOf(svc)
 		s.mux.HandleFunc(fmt.Sprintf("GET /%s/%s", name, col), func(w http.ResponseWriter, r *http.Request) {

@@ -37,8 +37,14 @@ type MilestoneRules struct {
 	// every type.
 	EligibleContractTypes []string `json:"eligible_contract_types"`
 	// OnNotice is "send" (the default: still an employee, C12) or "skip".
-	OnNotice string      `json:"on_notice"`
-	Events   []EventRule `json:"events"`
+	OnNotice string `json:"on_notice"`
+	// MailOn is "every_day" (the default: mail on the day itself, weekend
+	// included, C8) or "working_days" (a non-working day's mail waits for
+	// the next working day).
+	MailOn        string      `json:"mail_on"`
+	MailPerMinute int         `json:"mail_per_minute"` // pace of the personal mails (C9); default 60
+	DigestChannel string      `json:"digest_channel"`  // where the day's one digest is posted
+	Events        []EventRule `json:"events"`
 
 	runAt, until int // minutes after midnight, IST
 }
@@ -104,6 +110,19 @@ func LoadMilestoneRules(path string) (*MilestoneRules, error) {
 	case "send", "skip":
 	default:
 		return nil, fmt.Errorf("milestones %s: on_notice %q: want send or skip", path, r.OnNotice)
+	}
+	switch r.MailOn {
+	case "":
+		r.MailOn = "every_day"
+	case "every_day", "working_days":
+	default:
+		return nil, fmt.Errorf("milestones %s: mail_on %q: want every_day or working_days", path, r.MailOn)
+	}
+	if r.MailPerMinute <= 0 {
+		r.MailPerMinute = 60
+	}
+	if r.DigestChannel == "" {
+		r.DigestChannel = "celebrations"
 	}
 	seen := map[string]bool{}
 	for i := range r.Events {
@@ -303,6 +322,11 @@ type MilestoneRun struct {
 	Skipped  []MilestoneSkip `json:"skipped"`
 	Deferred []string        `json:"deferred"` // could not be checked now; the next run tries again
 	Versions map[string]int  `json:"template_versions"`
+	Sent     []string        `json:"sent"`     // mail cases whose greeting was read back
+	InDoubt  []string        `json:"in_doubt"` // mail cases whose outcome a person must establish
+	Digest   string          `json:"digest"`   // the day's digest case, when there is one
+
+	mails int // mails sent this run (pacing)
 }
 
 // MilestoneSkip is one milestone not sent, and why.
@@ -344,6 +368,9 @@ func (a *App) runMilestones(actor, trigger string) (MilestoneRun, error) {
 	if a.milestones == nil {
 		return MilestoneRun{}, fmt.Errorf("no milestone rules (rules/milestones.json)")
 	}
+	if p, ok := a.PackageByName("milestones"); !ok || !p.Active {
+		return MilestoneRun{}, fmt.Errorf("the milestones package is not active")
+	}
 	a.msMu.Lock()
 	defer a.msMu.Unlock()
 	day, minute := a.msClock()
@@ -370,13 +397,19 @@ func (a *App) runMilestones(actor, trigger string) (MilestoneRun, error) {
 		Data: map[string]any{"date": d, "trigger": trigger, "roster": len(roster), "template_versions": run.Versions}}); err != nil {
 		return run, err
 	}
-	evs := a.milestones.eventsOn(ix, day)
+	evs := a.dueOn(ix, day)
 	run.Due = eventIDs(evs)
 	for _, g := range a.groupEvents(evs, &run) {
 		a.sendGroup(d, g, &run)
 	}
+	names := map[string]string{}
+	for _, as := range roster {
+		names[as.ID] = as.Name
+	}
+	a.postDigest(day, names, &run)
 	done := map[string]any{"date": d, "due": len(run.Due), "already": len(run.Already),
-		"eligible": run.Eligible, "skipped": len(run.Skipped), "deferred": run.Deferred}
+		"eligible": len(run.Eligible), "sent": run.Sent, "in_doubt": run.InDoubt, "digest": run.Digest,
+		"skipped": len(run.Skipped), "deferred": run.Deferred}
 	action := "milestone.run.completed"
 	if len(run.Deferred) > 0 {
 		action = "milestone.run.deferred"
@@ -447,8 +480,8 @@ func (a *App) sendGroup(d string, g *msGroup, run *MilestoneRun) {
 		return
 	}
 	ids = eventIDs(keep)
+	to := as
 	if mailed(keep) {
-		to := as
 		if g.Audience == "manager" {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			to, err = a.hrisSrc.Get(ctx, as.L1ManagerID)
@@ -472,6 +505,23 @@ func (a *App) sendGroup(d string, g *msGroup, run *MilestoneRun) {
 		}
 	}
 	run.Eligible = append(run.Eligible, ids...)
+	a.deliver(d, as, to, keep, run)
+}
+
+// dueOn is what a day's run handles: the day's own milestones, or, when
+// mail waits for working days, every day's since the last working day.
+func (a *App) dueOn(ix msIndex, day time.Time) []msEvent {
+	if a.milestones.MailOn == "every_day" {
+		return a.milestones.eventsOn(ix, day)
+	}
+	if ok, _ := a.calendar.IsWorkingDay(day); !ok {
+		return nil
+	}
+	var out []msEvent
+	for x := a.calendar.SubWorkingDays(day, 1).AddDate(0, 0, 1); !x.After(day); x = x.AddDate(0, 0, 1) {
+		out = append(out, a.milestones.eventsOn(ix, x)...)
+	}
+	return out
 }
 
 // mailed reports whether any of the milestones goes out by mail.
@@ -612,7 +662,7 @@ func (a *App) closeMissedDays(day time.Time, minute int) {
 			ix = newMSIndex(roster)
 		}
 		var notSent []string
-		for _, id := range eventIDs(a.milestones.eventsOn(ix, x)) {
+		for _, id := range eventIDs(a.dueOn(ix, x)) {
 			if !a.msHandled(id) {
 				notSent = append(notSent, id)
 			}
@@ -633,6 +683,9 @@ func (a *App) applyMilestone(r core.Receipt) {
 		if t, ok := asJSON[MilestoneTemplate](r.Data["template"]); ok {
 			a.msTemplates[t.Key] = append(a.msTemplates[t.Key], t)
 		}
+		return
+	case "milestone.noted":
+		a.noteMilestones(str(r.Data, "associate_id"), str(r.Data, "date"), r.Data["events"], r.Data["digest_ids"], "noted")
 		return
 	case "milestone.skipped":
 		ids, _ := r.Data["case_ids"].([]any)

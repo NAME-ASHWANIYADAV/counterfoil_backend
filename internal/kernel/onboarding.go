@@ -391,6 +391,14 @@ func (a *App) eligible(c *core.Case, req string) (bool, string) {
 		if c.Facts["eligible_account"] != true {
 			return false, fmt.Sprintf("not eligible for an account (contract type %q)", factStr(c, "contract_type"))
 		}
+	case "milestone_mail":
+		if factStr(c, "kind") != "mail" {
+			return false, "a digest case sends no mail"
+		}
+	case "milestone_digest":
+		if factStr(c, "kind") != "digest" {
+			return false, "a greeting case posts no digest"
+		}
 	}
 	return true, ""
 }

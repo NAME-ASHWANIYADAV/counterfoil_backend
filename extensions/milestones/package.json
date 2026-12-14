@@ -1,0 +1,52 @@
+{
+ "format": "counterfoil.package/v1",
+ "name": "milestones",
+ "version": "1.0.0",
+ "service_line": "Milestones",
+ "description": "Birthdays and work anniversaries from the HRIS: a daily scan at 09:00 IST (rules/milestones.json), eligibility checked again at send time, an HR-approved greeting version (rules/milestone_templates.json), one personal mail per person and day, and one digest per working day. A case is one mail or one digest, with a deterministic id (MS-<AssociateID>-<event>-<year>, MS-DIGEST-<date>). No model is used. Ships inactive: a named HR administrator and a second person activate it after cfoil check passes.",
+ "steps": [
+  {
+   "id": "greet",
+   "n": 1,
+   "title": "Personal greeting mail",
+   "kind": "effect",
+   "auto": true,
+   "optional": true,
+   "requires": "milestone_mail",
+   "effect": {
+    "action": "mail.send",
+    "target": "mail",
+    "read_back": {"strategy": "attributed", "collection": "mail/messages"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "irreversible"
+   }
+  },
+  {
+   "id": "digest",
+   "n": 2,
+   "title": "Daily celebrations digest",
+   "kind": "effect",
+   "auto": true,
+   "optional": true,
+   "requires": "milestone_digest",
+   "effect": {
+    "action": "chat.post",
+    "target": "chat",
+    "read_back": {"strategy": "attributed", "collection": "chat/messages"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "irreversible"
+   }
+  },
+  {
+   "id": "close",
+   "n": 3,
+   "title": "Case closed with its closure statement",
+   "kind": "rule",
+   "impl": "close_case",
+   "auto": true,
+   "depends_on": ["greet", "digest"]
+  }
+ ]
+}

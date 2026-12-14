@@ -273,6 +273,9 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 	if c.Package == "offers" {
 		args["employee_id"] = c.EmployeeID // a candidate: no employee record yet
 	}
+	if c.Package == "milestones" {
+		return a.milestoneArgs(c, def)
+	}
 	switch def.Effect.Action {
 	case "separation.accept":
 		args["last_working_day"] = c.BoundLWD

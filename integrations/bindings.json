@@ -6,6 +6,7 @@
     "cards": "standin",
     "payroll": "standin",
     "mail": "standin",
+    "chat": "standin",
     "canary": "standin",
     "esign": "esign_standin",
     "hris": "darwinbox_standin"

@@ -51,9 +51,11 @@ type Config struct {
 	// Empty means CFOIL_DOCUSIGN_CONNECT_HMAC; with neither, every webhook
 	// is refused.
 	ConnectHMAC string
-	// Now is the clock for intervals (the e-signature sweep). Nil means
-	// time.Now; tests drive it.
+	// Now is the clock for intervals (the e-signature sweep) and the time
+	// of day of the milestone scan. Nil means time.Now; tests drive it.
 	Now func() time.Time
+	// Sleep paces milestone mails (C9). Nil means time.Sleep; tests record.
+	Sleep func(time.Duration)
 }
 
 // HRISSource reads one associate record by id (hris.Client satisfies it).
@@ -142,6 +144,8 @@ type App struct {
 	// version 1 from rules/milestone_templates.json, later ones from
 	// milestone.template.published receipts.
 	msTemplates map[string][]MilestoneTemplate
+	msOut       *core.Log      // rendered greetings and digests, by case: kept out of receipts
+	msDigest    []msDigestItem // milestones for the digest, by send date (rebuilt from case.opened)
 }
 
 type ChatMsg struct {
@@ -200,8 +204,12 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	msOut, err := core.OpenLog(filepath.Join(cfg.DataDir, "milestones_out.jsonl"))
+	if err != nil {
+		return nil, err
+	}
 	a := &App{
-		cfg: cfg, chain: chain, ledger: led, chat: chat, svy: svy, contacts: contacts, pendingContacts: pendingContacts,
+		cfg: cfg, chain: chain, ledger: led, chat: chat, svy: svy, contacts: contacts, pendingContacts: pendingContacts, msOut: msOut,
 		adapters: reg, faults: faults,
 		users: map[string]core.User{}, employees: map[string]core.Employee{},
 		packages: map[string]*Package{}, cases: map[string]*core.Case{},
@@ -257,7 +265,7 @@ func New(cfg Config) (*App, error) {
 
 // Close releases the open log files.
 func (a *App) Close() error {
-	return errors.Join(a.chain.Close(), a.ledger.Close(), a.chat.Close(), a.svy.Close(), a.contacts.Close(), a.pendingContacts.Close())
+	return errors.Join(a.chain.Close(), a.ledger.Close(), a.chat.Close(), a.svy.Close(), a.contacts.Close(), a.pendingContacts.Close(), a.msOut.Close())
 }
 
 func (a *App) loadStatics() error {
@@ -444,6 +452,9 @@ func (a *App) apply(r core.Receipt) {
 		}
 		a.cases[cc.ID] = &cc
 		a.noteID("case", cc.ID)
+		if cc.Package == "milestones" {
+			a.applyMilestoneCase(&cc)
+		}
 	case "case.updated":
 		if c := a.cases[r.CaseID]; c != nil {
 			if facts, ok := d["facts"].(map[string]any); ok {
@@ -634,7 +645,7 @@ func (a *App) apply(r core.Receipt) {
 		id := str(d, "id")
 		a.canary[id] = d
 	case "milestone.run.started", "milestone.run.completed", "milestone.run.deferred", "milestone.day.closed",
-		"milestone.skipped", "milestone.optout.set", "milestone.template.published":
+		"milestone.skipped", "milestone.optout.set", "milestone.template.published", "milestone.noted":
 		a.applyMilestone(r)
 	case "model.call":
 		a.modelCalls++

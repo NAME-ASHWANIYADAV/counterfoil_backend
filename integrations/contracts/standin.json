@@ -81,7 +81,7 @@
     },
     "mail.send": {
       "identity_fields": [],
-      "write_fields": ["employee_id","type","name","email","due"],
+      "write_fields": ["employee_id","type","name","email","due","subject","body","template_version"],
       "idempotency": "native_key",
       "read_back": "by_ref",
       "evidence": "attributed",
@@ -150,6 +150,15 @@
       "evidence": "attributed",
       "lag_seconds": 0,
       "params": {"path": "/canarysys/items", "collection": "canarysys/items"}
+    },
+    "chat.post": {
+      "identity_fields": [],
+      "write_fields": ["channel","date","text"],
+      "idempotency": "native_key",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/chat/messages", "collection": "chat/messages"}
     }
   }
 }

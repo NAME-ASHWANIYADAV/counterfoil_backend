@@ -106,6 +106,8 @@ type msEnv struct {
 	roster *fakeRoster
 	clock  *testClock
 	dir    string
+	mu     sync.Mutex
+	sleeps []time.Duration // pauses between mails (C9)
 }
 
 // newMilestoneApp is a kernel over the mock server with a listing HRIS
@@ -118,8 +120,18 @@ func newMilestoneApp(t *testing.T, roster *fakeRoster, day, hhmm string) *msEnv 
 		c.HRISSource = roster
 		c.Now = e.clock.Now
 		c.DataDir = e.dir
+		c.Sleep = e.sleep
 	})
+	if err := e.a.Activate("milestones", "meera", "dev"); err != nil {
+		t.Fatalf("activate milestones: %v", err)
+	}
 	return e
+}
+
+func (e *msEnv) sleep(d time.Duration) {
+	e.mu.Lock()
+	e.sleeps = append(e.sleeps, d)
+	e.mu.Unlock()
 }
 
 func receiptsOfAction(a *App, action string) []core.Receipt {
@@ -539,4 +551,94 @@ func (f *flakyRoster) Get(ctx context.Context, id string) (hris.Associate, error
 		return hris.Associate{}, fmt.Errorf("hris timeout")
 	}
 	return f.fakeRoster.Get(ctx, id)
+}
+
+// C14: a birthday and a work anniversary on the same day: one mail that
+// mentions both, one case carrying both milestone ids.
+func TestC14BirthdayAndAnniversaryOneMail(t *testing.T) {
+	p := person(t, "90080", "Tara Both", "1990-12-16", "2021-12-16")
+	e := newMilestoneApp(t, newFakeRoster(p), "2026-12-16", "09:30").withMailboxes(t)
+	run, err := e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(run.Sent) != "[MS-90080-birthday-2026]" {
+		t.Fatalf("sent = %v, want one mail case", run.Sent)
+	}
+	mails := mockRecords(t, e.srv, "mail/messages", "")
+	if len(mails) != 1 {
+		t.Fatalf("mails = %d, want 1", len(mails))
+	}
+	body := str(mails[0], "body")
+	if !strings.Contains(body, "birthday") || !strings.Contains(body, "5 years") || str(mails[0], "email") != p.WorkEmail {
+		t.Fatalf("mail does not mention both, or went elsewhere: %v", mails[0])
+	}
+	c, _ := e.a.Case("MS-90080-birthday-2026")
+	if fmt.Sprint(c.Facts["event_ids"]) != "[MS-90080-birthday-2026 MS-90080-work_anniversary-2026]" ||
+		c.Steps["greet"].Evidence != core.EvAttributed {
+		t.Fatalf("case facts %v, greet %+v", c.Facts, c.Steps["greet"])
+	}
+}
+
+// C9: many milestones on one day: one digest, and the mails are paced at
+// the configured rate.
+func TestC9ManyEventsOneDigestRateLimited(t *testing.T) {
+	var ps []hris.Associate
+	for i := 0; i < 5; i++ {
+		ps = append(ps, person(t, fmt.Sprintf("9009%d", i), fmt.Sprintf("Person %c", 'A'+i), "1990-12-16", ""))
+	}
+	e := newMilestoneApp(t, newFakeRoster(ps...), "2026-12-16", "09:30").withMailboxes(t)
+	run, err := e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.Sent) != 5 || run.Digest != "MS-DIGEST-2026-12-16" {
+		t.Fatalf("sent %v, digest %q", run.Sent, run.Digest)
+	}
+	if n := len(mockRecords(t, e.srv, "mail/messages", "")); n != 5 {
+		t.Fatalf("mails = %d", n)
+	}
+	posts := mockRecords(t, e.srv, "chat/messages", "")
+	if len(posts) != 1 || strings.Count(str(posts[0], "text"), "\n- ") != 5 {
+		t.Fatalf("digest posts = %v", posts)
+	}
+	gap := time.Minute / time.Duration(e.a.milestones.MailPerMinute)
+	if len(e.sleeps) != 4 || e.sleeps[0] != gap {
+		t.Fatalf("pauses = %v, want 4 of %v", e.sleeps, gap)
+	}
+	// The digest names no age and no birth year.
+	if txt := str(posts[0], "text"); strings.Contains(txt, "1990") || strings.Contains(txt, "36") {
+		t.Fatalf("digest text names an age or a year: %s", txt)
+	}
+}
+
+// C8: a Saturday birthday is mailed on the Saturday; there is no digest
+// on a non-working day, and Monday's digest includes the weekend.
+func TestC8WeekendBirthdayMondayDigest(t *testing.T) {
+	sat := person(t, "90100", "Uma Saturday", "1990-12-19", "") // 19 Dec 2026 is a Saturday
+	mon := person(t, "90101", "Vik Monday", "1990-12-21", "")
+	e := newMilestoneApp(t, newFakeRoster(sat, mon), "2026-12-19", "09:30").withMailboxes(t)
+	run, err := e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(run.Sent) != "[MS-90100-birthday-2026]" || run.Digest != "" {
+		t.Fatalf("Saturday: sent %v, digest %q", run.Sent, run.Digest)
+	}
+	e.clock.set(t, "2026-12-20", "09:30")
+	if _, err := e.a.RunMilestones("dev"); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.set(t, "2026-12-21", "09:30")
+	run, err = e.a.RunMilestones("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(run.Sent) != "[MS-90101-birthday-2026]" || run.Digest != "MS-DIGEST-2026-12-21" {
+		t.Fatalf("Monday: sent %v, digest %q", run.Sent, run.Digest)
+	}
+	posts := mockRecords(t, e.srv, "chat/messages", "")
+	if len(posts) != 1 || !strings.Contains(str(posts[0], "text"), "Uma Saturday") || !strings.Contains(str(posts[0], "text"), "Vik Monday") {
+		t.Fatalf("Monday digest = %v", posts)
+	}
 }

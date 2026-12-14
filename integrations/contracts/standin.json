@@ -25,6 +25,24 @@
       "lag_seconds": 0,
       "params": {"path": "/itsm/tickets/update", "collection": "itsm/tickets"}
     },
+    "itsm.ticket.cancel": {
+      "identity_fields": ["ticket_id"],
+      "write_fields": ["employee_id","ticket_id","status","note"],
+      "idempotency": "convergent",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/itsm/tickets/cancel", "collection": "itsm/tickets"}
+    },
+    "directory.account.delete": {
+      "identity_fields": ["employee_id"],
+      "write_fields": ["employee_id","email"],
+      "idempotency": "convergent",
+      "read_back": "state_probe",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {"path": "/directory/delete", "collection": "directory/users", "probe": "/directory/users/{field}", "probe_field": "email", "probe_status": "deleted"}
+    },
     "directory.disable": {
       "identity_fields": [],
       "write_fields": ["employee_id","type","name","due","asset","email","card_id","payroll_id","monthly_gross_inr","start","amount_inr","period","status","probe"],

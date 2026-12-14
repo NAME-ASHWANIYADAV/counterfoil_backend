@@ -222,7 +222,11 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		if c.Facts["urgent"] == true {
 			args["priority"] = "urgent"
 		}
-	case "directory.disable", "directory.account.enable":
+	case "itsm.ticket.cancel":
+		args["ticket_id"] = factStr(c, "withdraw_ticket")
+		args["status"] = "closed"
+		args["note"] = "closed: the candidate withdrew before joining"
+	case "directory.disable", "directory.account.enable", "directory.account.delete":
 		args["email"] = emp.Email
 	case "directory.account.create":
 		// Created disabled; enabled on the joining day by its own step.

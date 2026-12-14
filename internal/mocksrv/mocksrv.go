@@ -150,10 +150,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /payroll/payments", s.create("payroll", "PMT"))
 	s.mux.HandleFunc("POST /canarysys/items", s.create("canarysys", "CNY"))
 	s.mux.HandleFunc("POST /itsm/tickets/update", s.updateTicket)
+	s.mux.HandleFunc("POST /itsm/tickets/cancel", s.updateTicket)
 	s.mux.HandleFunc("POST /mail/messages", s.create("mail", "MSG"))
 	s.mux.HandleFunc("POST /directory/users", s.createAccount)
 	s.mux.HandleFunc("POST /directory/disable", s.setStatus("directory", "email", "disabled", nil))
 	s.mux.HandleFunc("POST /directory/enable", s.setStatus("directory", "email", "enabled", Record{"enabled": true}))
+	// Delete is soft, as in Entra: the account stays in deleted items.
+	s.mux.HandleFunc("POST /directory/delete", s.setStatus("directory", "email", "deleted", Record{"enabled": false}))
 	s.mux.HandleFunc("POST /cards/revoke", s.setStatus("cards", "card_id", "revoked", nil))
 
 	// Reads: the other team's own records.

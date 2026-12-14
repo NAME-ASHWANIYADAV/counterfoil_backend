@@ -178,6 +178,11 @@ func (a *App) OpenJoinerCase(in JoinerInput) error {
 	if !workday {
 		facts["doj_non_working"] = why
 	}
+	emp, _ := a.Employee(in.EmployeeID)
+	rehire := a.oldAccount(emp)
+	if rehire != "" {
+		facts["rehire_account_status"] = rehire
+	}
 	for k, v := range in.Facts {
 		facts[k] = v
 	}
@@ -207,6 +212,13 @@ func (a *App) OpenJoinerCase(in JoinerInput) error {
 			Data: map[string]any{"item": it, "reason": it.Reason}}); err != nil {
 			return err
 		}
+	}
+	if rehire != "" {
+		// A11: never re-enable an old account or create a second one on a
+		// guess; HR Ops decides.
+		a.openInDoubt(c.ID, "account", "", "hrops", fmt.Sprintf(
+			"possible rehire: the directory already holds an account for %s (%s, status %s); decide whether to re-enable it or create a new one",
+			emp.ID, emp.Email, rehire), nil)
 	}
 	who := "the HRIS"
 	if in.ByUserID != "" {

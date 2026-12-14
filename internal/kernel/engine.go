@@ -86,6 +86,12 @@ func (a *App) Evaluate(caseID string) {
 	if !ok || c.Status != core.CaseOpen {
 		return
 	}
+	if c.Facts["withdrawn"] == true {
+		// A withdrawn joiner starts nothing new; it closes once its
+		// compensations stand.
+		a.closeIfWithdrawn(caseID)
+		return
+	}
 	if a.Blocked(caseID) {
 		return
 	}

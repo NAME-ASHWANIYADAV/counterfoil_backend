@@ -136,8 +136,42 @@
    }
   },
   {
+   "id": "ticket_cancel",
+   "n": 11,
+   "title": "Laptop ticket closed with a note when the candidate withdraws",
+   "kind": "effect",
+   "auto": true,
+   "trigger": "joiner.withdrawn",
+   "depends_on": ["it_ticket"],
+   "effect": {
+    "action": "itsm.ticket.cancel",
+    "target": "itsm",
+    "read_back": {"strategy": "attributed", "collection": "itsm/tickets"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "irreversible"
+   }
+  },
+  {
+   "id": "account_delete",
+   "n": 12,
+   "title": "Account deleted when the candidate withdraws",
+   "kind": "effect",
+   "auto": true,
+   "trigger": "joiner.withdrawn",
+   "depends_on": ["account"],
+   "effect": {
+    "action": "directory.account.delete",
+    "target": "directory",
+    "read_back": {"strategy": "attributed", "collection": "directory/users"},
+    "required_evidence": "attributed",
+    "retry_safe": true,
+    "reversibility": "irreversible"
+   }
+  },
+  {
    "id": "close",
-   "n": 10,
+   "n": 20,
    "title": "Case closed with its closure statement",
    "kind": "rule",
    "impl": "close_case",

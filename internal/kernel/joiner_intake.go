@@ -119,6 +119,8 @@ func (a *App) applyJoinerChange(ev joinerEvent) bool {
 	switch ev.Type {
 	case intake.JoinerDOJChanged:
 		return a.applyDOJChange(ev)
+	case intake.JoinerWithdrawn:
+		return a.applyWithdrawal(ev)
 	}
 	return false
 }

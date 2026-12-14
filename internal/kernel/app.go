@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"counterfoil/internal/adapters"
 	"counterfoil/internal/adapters/fault"
 	"counterfoil/internal/core"
+	"counterfoil/internal/hris"
 	"counterfoil/internal/intake"
 )
 
@@ -42,6 +44,14 @@ type Config struct {
 	HRISURL       string
 	HRISKey       string
 	HRISPollEvery time.Duration // default 5 min
+	// HRISSource reads one associate record. Empty means the HRIS client
+	// at HRISURL (or none when HRISURL is empty). Tests inject a fake.
+	HRISSource HRISSource
+}
+
+// HRISSource reads one associate record by id (hris.Client satisfies it).
+type HRISSource interface {
+	Get(ctx context.Context, id string) (hris.Associate, error)
 }
 
 // App is the kernel: all state is rebuilt by replaying the receipt chain,
@@ -88,10 +98,13 @@ type App struct {
 	joiners  *JoinerRules      // kit rules and eligibility (rules/joiners.json); nil if absent
 	contacts *core.Log         // personal contact details: kept out of receipts
 
-	hrisSeen   map[string]bool // event keys already receipted (rebuilt on replay)
-	hrisHeld   []intake.Event  // held by the circuit breaker (memory; guarded by mu)
-	ingestMu   sync.Mutex
-	hrisPoller *intake.Poller
+	hrisSrc     HRISSource      // associate lookups for joiner intake; nil when none
+	joinerQueue []joinerEvent   // joiner events in receipt order (rebuilt on replay)
+	hrisApplied map[string]bool // event keys whose effect on a case is receipted
+	hrisSeen    map[string]bool // event keys already receipted (rebuilt on replay)
+	hrisHeld    []intake.Event  // held by the circuit breaker (memory; guarded by mu)
+	ingestMu    sync.Mutex
+	hrisPoller  *intake.Poller
 }
 
 type ChatMsg struct {
@@ -156,9 +169,15 @@ func New(cfg Config) (*App, error) {
 		obligations: map[string]*core.Obligation{}, canary: map[string]map[string]any{},
 		counters: map[string]int{}, chatLog: map[string][]ChatMsg{},
 		hrisSeen: map[string]bool{}, timers: map[string]*Timer{},
-		acked: map[string]bool{},
+		acked: map[string]bool{}, hrisApplied: map[string]bool{},
 	}
 	a.router = NewRouter(a)
+	switch {
+	case cfg.HRISSource != nil:
+		a.hrisSrc = cfg.HRISSource
+	case cfg.HRISURL != "":
+		a.hrisSrc = hris.NewClient(cfg.HRISURL, cfg.HRISKey, nil)
+	}
 
 	if err := a.loadStatics(); err != nil {
 		return nil, err
@@ -479,6 +498,14 @@ func (a *App) apply(r core.Receipt) {
 		a.applyTimer(r)
 	case "hris.event":
 		a.hrisSeen[str(d, "key")] = true
+		if strings.HasPrefix(str(d, "type"), "joiner.") {
+			a.joinerQueue = append(a.joinerQueue, joinerEvent{
+				Key: str(d, "key"), Type: str(d, "type"), AssociateID: str(d, "associate_id"),
+				CaseID: str(d, "case_id"), Data: asMap(d["data"]),
+			})
+		}
+	case "hris.event.applied":
+		a.hrisApplied[str(d, "key")] = true
 	case "hris.events.released":
 		a.applyReleased(d)
 	case "killswitch.set":

@@ -29,6 +29,7 @@ func (a *App) Start() {
 
 // Tick fires due timers, advances every open case and refreshes the clocks.
 func (a *App) Tick() {
+	a.processJoinerEvents()
 	a.runTimers()
 	for _, c := range a.Cases() {
 		if c.Status != core.CaseOpen {
@@ -91,6 +92,9 @@ func (a *App) Evaluate(caseID string) {
 		if st == nil || st.Status != core.StepPending {
 			continue
 		}
+		// Steps dated from the joining day get a timer as soon as the case
+		// exists, so the plan is on the record before any step runs.
+		due, dated := a.planDOJStep(c, def)
 		if !a.depsMet(c, p, def) {
 			continue
 		}
@@ -100,6 +104,9 @@ func (a *App) Evaluate(caseID string) {
 				c, _ = a.Case(caseID)
 				continue
 			}
+		}
+		if dated && due > fdate(a.today()) {
+			continue // T-n has not arrived
 		}
 		if def.At == "lwd" && c.BoundLWD != "" {
 			if fdate(time.Now()) < c.BoundLWD {
@@ -450,6 +457,9 @@ func (a *App) createTask(c *core.Case, def StepDef) {
 		ID: fmt.Sprintf("TK-%04d", a.next("task")), CaseID: c.ID, StepID: def.ID,
 		Role: def.Role, Title: fmt.Sprintf("%s — %s", def.Title, emp.Name),
 		Open: true, Created: time.Now().UTC(),
+	}
+	if c.Facts["late_joiner"] == true {
+		t.Title += " (late joiner: confirming starts everything at once)"
 	}
 	if def.Role == "leaver" {
 		for _, u := range a.Users() {

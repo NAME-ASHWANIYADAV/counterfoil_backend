@@ -152,6 +152,16 @@ func (a *App) OpenJoinerCase(in JoinerInput) error {
 		"joining_date": in.DOJ, "band": in.Band, "l1_unit": in.L1Unit,
 		"contract_type": in.ContractType, "source": in.Source,
 	}
+	doj, _ := parseDate(in.DOJ)
+	if doj.Before(a.today()) {
+		// A7: late joiner. Every dated step is already due, so all of it
+		// runs at once, but only after HR Ops confirms.
+		facts["late_joiner"] = true
+	}
+	workday, why := a.calendar.IsWorkingDay(doj)
+	if !workday {
+		facts["doj_non_working"] = why
+	}
 	for k, v := range in.Facts {
 		facts[k] = v
 	}
@@ -168,6 +178,19 @@ func (a *App) OpenJoinerCase(in JoinerInput) error {
 	}
 	if err := a.emit(core.Receipt{CaseID: c.ID, Action: "case.opened", ActorType: actorType, ActorID: actorID, Data: data}); err != nil {
 		return err
+	}
+	if !workday {
+		// A6: flag to HR; the case runs on, its clocks on working days.
+		it := core.InDoubtItem{
+			ID: fmt.Sprintf("ID-%04d", a.next("indoubt")), CaseID: c.ID, OwnerRole: "hrops", Open: true,
+			Created: time.Now().UTC(),
+			Reason: fmt.Sprintf("date of joining %s is not a working day in the %s calendar (%s): confirm the date with HR",
+				in.DOJ, a.calendar.Name, why),
+		}
+		if err := a.emit(core.Receipt{CaseID: c.ID, Action: "indoubt.opened", ActorType: "system", ActorID: "intake",
+			Data: map[string]any{"item": it, "reason": it.Reason}}); err != nil {
+			return err
+		}
 	}
 	who := "the HRIS"
 	if in.ByUserID != "" {

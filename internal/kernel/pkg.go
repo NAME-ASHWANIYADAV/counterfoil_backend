@@ -44,7 +44,7 @@ type StepDef struct {
 	Role         string        `json:"role,omitempty"` // human_input owner role
 	Auto         bool          `json:"auto"`           // runs without a person
 	DependsOn    []string      `json:"depends_on,omitempty"`
-	At           string        `json:"at,omitempty"` // "" | "lwd" (runs at the LWD cut-off)
+	At           string        `json:"at,omitempty"` // "" | "lwd" (LWD cut-off) | "doj" | "doj-N" (N working days before the joining date)
 	Effect       *EffectDef    `json:"effect,omitempty"`
 	Optional     bool          `json:"optional,omitempty"` // e.g. exit survey
 	Escalate     bool          `json:"escalate,omitempty"` // human input runs the escalation ladder

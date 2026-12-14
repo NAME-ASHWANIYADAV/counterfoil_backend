@@ -19,9 +19,9 @@ func testJoinerRules(t *testing.T) *JoinerRules {
 
 // newJoinerApp is a kernel over the mock server with the onboarding
 // package activated by two named people.
-func newJoinerApp(t *testing.T) (*App, *httptest.Server) {
+func newJoinerApp(t *testing.T, opts ...func(*Config)) (*App, *httptest.Server) {
 	t.Helper()
-	a, srv := newTestApp(t)
+	a, srv := newTestApp(t, opts...)
 	if err := a.Activate("onboarding", "meera", "dev"); err != nil {
 		t.Fatalf("activate onboarding: %v", err)
 	}
@@ -107,7 +107,9 @@ func TestJoinerPackageV2Runs(t *testing.T) {
 	if err := a.CompleteTask(tk.ID, "dev", "kit ok"); err != nil {
 		t.Fatal(err)
 	}
-	a.Tick()
+	// The readiness check runs on DOJ-1 and the enable on the DOJ.
+	setToday(t, a, "2026-12-15")
+	setToday(t, a, "2026-12-16")
 	tickets := mockRecords(t, srv, "itsm/tickets", "")
 	if len(tickets) != 1 || tickets[0]["asset"] != "tech-dev" || tickets[0]["employee_id"] != "70001" {
 		t.Fatalf("tickets = %+v", tickets)

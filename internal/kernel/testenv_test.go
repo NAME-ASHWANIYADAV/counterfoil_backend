@@ -18,7 +18,7 @@ import (
 // newTestApp builds a kernel against a fresh mock server, both in temp
 // dirs. The signer URL is unreachable on purpose: appends still work, the
 // checkpoint signatures simply do not arrive.
-func newTestApp(t *testing.T) (*App, *httptest.Server) {
+func newTestApp(t *testing.T, opts ...func(*Config)) (*App, *httptest.Server) {
 	t.Helper()
 	root := filepath.Join("..", "..")
 	rules := filepath.Join(root, "rules")
@@ -30,7 +30,7 @@ func newTestApp(t *testing.T) (*App, *httptest.Server) {
 	srv := httptest.NewServer(ms.Handler())
 	t.Cleanup(srv.Close)
 
-	a, err := New(Config{
+	cfg := Config{
 		DataDir:         t.TempDir(),
 		MocksURL:        srv.URL,
 		SignerURL:       "http://127.0.0.1:1",
@@ -40,7 +40,11 @@ func newTestApp(t *testing.T) (*App, *httptest.Server) {
 		UsersPath:       filepath.Join(rules, "users.json"),
 		EmployeesPath:   filepath.Join(rules, "employees.json"),
 		DispatchTimeout: 2 * time.Second,
-	})
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	a, err := New(cfg)
 	if err != nil {
 		t.Fatalf("kernel.New: %v", err)
 	}

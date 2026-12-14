@@ -652,6 +652,13 @@ func (a *App) SkipTask(taskID, userID string) error {
 // ---------------------------------------------------------------- in doubt
 
 func (a *App) openInDoubt(caseID, stepID, intentKey, ownerRole, reason string, ev []core.Fact) {
+	if c, ok := a.Case(caseID); ok && c.Package == "offers" && stepID != "" && stepID == changeStep(c) {
+		// An offer change HR Admin approved that did not land goes to the
+		// offer's named owner; the change (and a revision's draft) is kept.
+		a.toOwner(caseID, stepID, reason+"; the "+factStr(c, "pending_action")+
+			" is kept: retry asks HR Admin for a fresh approval, cancel abandons the change")
+		return
+	}
 	a.openInDoubtTo(caseID, stepID, intentKey, ownerRole, "", reason, ev)
 }
 
@@ -694,6 +701,9 @@ func (a *App) ResolveInDoubt(itemID, userID, resolution, note string) error {
 			Action: "indoubt.resolved", ActorType: "human", ActorID: userID,
 			Data: map[string]any{"item_id": item.ID, "resolution": resolution, "note": note},
 		})
+	}
+	if c, ok := a.Case(item.CaseID); ok && c.Package == "offers" && isOfferChangeStep(item.StepID) {
+		return a.resolveOfferChange(c, item, userID, resolution, note)
 	}
 	def := a.mustStepDef(item.CaseID, item.StepID)
 	// A reserved decision can never be closed or cancelled by hand from

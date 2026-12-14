@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"counterfoil/internal/adapters/esign"
 	"counterfoil/internal/core"
 )
 
@@ -58,9 +59,101 @@ func (a *App) startChange(caseID, stepID string) error {
 	if !ok {
 		return fmt.Errorf("the offers package has no step %s", stepID)
 	}
+	a.newChangeRound(caseID, stepID)
 	c, _ := a.Case(caseID)
 	a.createApproval(c, def)
 	return nil
+}
+
+// isOfferChangeStep reports whether a step is an offer change (a void or
+// an address correction).
+func isOfferChangeStep(stepID string) bool {
+	return strings.HasPrefix(stepID, "void@") || strings.HasPrefix(stepID, "correct@")
+}
+
+// newChangeRound gives a change step a new round when it already has an
+// intent in the ledger, so a fresh approval's dispatch is a new intent and
+// never the earlier, unsettled one.
+func (a *App) newChangeRound(caseID, stepID string) {
+	n := 0
+	for _, in := range a.ledger.All() {
+		if in.CaseID == caseID && in.StepID == stepID {
+			n++
+		}
+	}
+	if n == 0 {
+		return
+	}
+	_ = a.emit(core.Receipt{CaseID: caseID, StepID: stepID, Action: "case.updated", ActorType: "agent", ActorID: "kernel",
+		Data: map[string]any{"facts": map[string]any{"round:" + stepID: strconv.Itoa(n + 1)}}})
+}
+
+// resolveOfferChange resolves an in-doubt item on an offer change step. A
+// change that did not land is never confirmed or re-sent by hand: retry
+// reads the envelope back and either finds our own void there, or asks HR
+// Admin for a fresh approval; cancel abandons the change. An item on a
+// change that is no longer pending (rejected or abandoned) is only closed.
+func (a *App) resolveOfferChange(c *core.Case, item core.InDoubtItem, userID, resolution, note string) error {
+	resolved := func() error {
+		return a.emit(core.Receipt{CaseID: item.CaseID, StepID: item.StepID, Action: "indoubt.resolved", ActorType: "human",
+			ActorID: userID, Data: map[string]any{"item_id": item.ID, "resolution": resolution, "note": note}})
+	}
+	if changeStep(c) != item.StepID {
+		if resolution == "retry" {
+			return fmt.Errorf("REFUSED: this change is no longer pending; request it again from the offer")
+		}
+		return resolved()
+	}
+	switch resolution {
+	case "cancelled":
+		if err := resolved(); err != nil {
+			return err
+		}
+		a.abandonChange(c.ID, "cancelled by "+a.userName(userID)+": "+firstNonEmpty(note, "no reason given"))
+		a.Evaluate(c.ID)
+		return nil
+	case "retry":
+	default:
+		return fmt.Errorf("REFUSED: step %s is reserved (RSV-2): a change that did not land is retried through a fresh approval or cancelled, never closed by hand", item.StepID)
+	}
+	env := firstNonEmpty(factStr(c, "void_envelope"), factStr(c, "envelope_id"))
+	rec, err := a.getEnvelope(env)
+	if err != nil {
+		return fmt.Errorf("the envelope could not be read back (%v); try again", err)
+	}
+	status := str(rec, "status")
+	if strings.HasPrefix(item.StepID, "void@") && status == "voided" {
+		// The void may have landed after all: ours only if it carries the
+		// reference of one of this step's intents.
+		for _, in := range a.ledger.All() {
+			if in.CaseID != c.ID || in.StepID != item.StepID ||
+				!strings.Contains(str(rec, "voidedReason"), esign.FieldRef+":"+core.Short(in.Key)) {
+				continue
+			}
+			if err := resolved(); err != nil {
+				return err
+			}
+			_, _ = a.ledger.Transition(in.Key, func(x *core.Intent) {
+				x.State = core.IntentCommitted
+				x.ExternalRef = env
+				x.Evidence = core.EvAttributed
+				x.Note = "read back on retry: the envelope is voided with our reference"
+			})
+			_ = a.emit(core.Receipt{CaseID: c.ID, StepID: item.StepID, Action: "effect.reconciled", ActorType: "agent", ActorID: "reconciler",
+				Evidence: core.EvAttributed, Data: map[string]any{"intent_key": core.Short(in.Key), "external_ref": env,
+					"note": "the void landed after all; nothing was sent again"}})
+			a.markStepDone(c.ID, a.mustStepDef(c.ID, item.StepID), "agent:reconciler", false, core.EvAttributed, "void read back with our reference")
+			a.Evaluate(c.ID)
+			return nil
+		}
+	}
+	if !envelopeLive(status) {
+		return fmt.Errorf("REFUSED: envelope %s is %s in the e-signature system's record; nothing can be changed on it: cancel this change", env, status)
+	}
+	if err := resolved(); err != nil {
+		return err
+	}
+	return a.startChange(c.ID, item.StepID)
 }
 
 // WithdrawOffer is HR Ops withdrawing an offer (B8). Before anything was

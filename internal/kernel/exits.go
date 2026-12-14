@@ -12,6 +12,7 @@ import (
 
 	"counterfoil/internal/adapters"
 	"counterfoil/internal/core"
+	"counterfoil/internal/intake"
 )
 
 // Journey D, exit clearance (spec §5 D). Access goes off on the last
@@ -368,4 +369,301 @@ func (a *App) toFFOwner(c *core.Case, reason string) {
 	}
 	_ = a.emit(core.Receipt{CaseID: c.ID, Action: "indoubt.opened", ActorType: "agent", ActorID: "payroll_status",
 		Data: map[string]any{"item": it, "reason": reason, "source": payrollSource}})
+}
+
+// ---------------------------------------------------------------- HRIS changes
+
+// separationChange names the HRIS separation events applied to an open
+// exit case (6.4): a changed LWD (D7), a revoked resignation (D8) and a
+// termination (D9).
+var separationChange = map[string]bool{
+	intake.SeparationLWDChanged: true, intake.SeparationRevoked: true, intake.SeparationTerminated: true,
+}
+
+// openExitCase is the person's open exit case.
+func (a *App) openExitCase(empID string) (*core.Case, bool) {
+	for _, c := range a.Cases() {
+		if c.Package == "exits" && c.EmployeeID == empID && c.Status == core.CaseOpen {
+			return c, true
+		}
+	}
+	return nil, false
+}
+
+// applySeparationChange applies one HRIS separation event to the person's
+// open exit case; it reports whether the event was applied.
+func (a *App) applySeparationChange(ev joinerEvent) bool {
+	c, ok := a.openExitCase(ev.AssociateID)
+	if !ok {
+		if ev.Type == intake.SeparationTerminated {
+			// No case to act through: a person decides; nothing is guessed.
+			a.openCaseInDoubt("", fmt.Sprintf(
+				"the HRIS shows associate %s terminated, and no exit case is open: Counterfoil changed no access; open the exit or disable access by hand",
+				ev.AssociateID))
+		}
+		a.markApplied(ev, "no open exit case")
+		return true
+	}
+	ev.CaseID = c.ID
+	switch ev.Type {
+	case intake.SeparationTerminated:
+		a.applyTermination(c, ev)
+	case intake.SeparationLWDChanged:
+		a.applyLWDChange(c, ev)
+	case intake.SeparationRevoked:
+		a.applyRevoked(c, ev)
+	}
+	return true
+}
+
+func evDate(ev joinerEvent, k string) string {
+	s, _ := ev.Data[k].(string)
+	return s
+}
+
+// runNow starts a pending (or retriggered) effect step at once.
+func (a *App) runNow(caseID, stepID, why string) {
+	c, ok := a.Case(caseID)
+	if !ok {
+		return
+	}
+	def, ok := a.stepDef(caseID, stepID)
+	if !ok || def.Effect == nil {
+		return
+	}
+	if s := caseStepStatus(c, stepID); s != "" && s != core.StepPending {
+		return
+	}
+	a.setStep(caseID, def.ID, core.StepRunning, "agent:dispatcher", false, "", why)
+	c, _ = a.Case(caseID)
+	a.runEffect(c, def)
+}
+
+// applyTermination (D9): access off at once, not at the cut-off.
+func (a *App) applyTermination(c *core.Case, ev joinerEvent) {
+	on := firstNonEmpty(evDate(ev, "exit"), fdate(a.today()))
+	_ = a.emit(core.Receipt{CaseID: c.ID, Action: "case.updated", ActorType: "system", ActorID: "intake",
+		Data: map[string]any{"facts": map[string]any{"terminated": true, "terminated_on": on},
+			"hris_key": ev.Key, "note": "terminated in the HRIS: access goes off at once"}})
+	a.runNow(c.ID, "disable", "terminated in the HRIS: access off at once")
+	a.runNow(c.ID, "revoke_sessions", "terminated in the HRIS: access off at once")
+	a.markApplied(ev, "terminated on "+on+": access off at once")
+	a.Evaluate(c.ID)
+}
+
+// applyLWDChange (D7): access-off, the Revoke row and the open clocks are
+// re-timed. An account already disabled is never re-enabled by
+// Counterfoil: that needs HR approval, so HR Ops gets the item.
+func (a *App) applyLWDChange(c *core.Case, ev joinerEvent) {
+	newLWD := evDate(ev, "new")
+	nd, err := parseDate(newLWD)
+	if err != nil || newLWD == c.BoundLWD {
+		a.markApplied(ev, "nothing to change")
+		return
+	}
+	if c.BoundLWD == "" {
+		_ = a.emit(core.Receipt{CaseID: c.ID, Action: "case.updated", ActorType: "system", ActorID: "intake",
+			Data: map[string]any{"facts": map[string]any{"hris_lwd": newLWD}, "hris_key": ev.Key,
+				"note": "the HRIS last working day changed before acceptance; the approver's decision binds the date"}})
+		a.markApplied(ev, "recorded before acceptance")
+		return
+	}
+	if caseStepStatus(c, "disable") == core.StepDone || caseStepStatus(c, "disable") == core.StepRunning {
+		if old, _ := parseDate(exitDate(c)); nd.After(old) {
+			a.openCaseInDoubt(c.ID, fmt.Sprintf(
+				"the last working day moved to %s after the account was disabled: Counterfoil does not re-enable it; re-enabling needs HR approval",
+				newLWD))
+		}
+		a.markApplied(ev, "access already off: sent to HR Ops")
+		return
+	}
+	old := c.BoundLWD
+	if err := a.emit(core.Receipt{CaseID: c.ID, Action: "case.updated", ActorType: "system", ActorID: "intake",
+		Data: map[string]any{"bound_lwd": newLWD, "facts": map[string]any{"previous_lwd": old},
+			"hris_key": ev.Key, "note": "last working day changed in the HRIS (buyout or extension)"}}); err != nil {
+		return
+	}
+	c, _ = a.Case(c.ID)
+	a.retimeClocks(c)
+	if a.adminRowRef(c) != "" {
+		a.runNow(c.ID, "card_update@"+dojChangeInstance(newLWD, ev.Key), "last working day changed to "+newLWD)
+	}
+	a.replanAdminTask(c.ID)
+	for _, id := range []string{"asset_declare", "asset_ack"} {
+		if t, ok := a.taskForStep(c.ID, id); ok && t.Open {
+			if due, ok := a.assetDue(c, a.mustStepDef(c.ID, id)); ok {
+				a.startEscalationFrom(t, a.ladderStart(due))
+			}
+		}
+	}
+	a.markApplied(ev, "last working day changed to "+newLWD)
+	a.Evaluate(c.ID) // re-plans the LWD-dated steps' timers
+}
+
+// retimeClocks moves each open clock of the case to the new LWD.
+func (a *App) retimeClocks(c *core.Case) {
+	lwd, err := parseDate(c.BoundLWD)
+	if err != nil {
+		return
+	}
+	rp := a.rules
+	for _, ob := range a.ObligationsFor(c.ID) {
+		if ob.Status == core.ClockClosed {
+			continue
+		}
+		due := ob.DueDate
+		switch ob.RuleID {
+		case "final_wages":
+			d, _ := rp.AddWorkingDays(lwd, rp.FinalWages.WorkingDays)
+			due = fdate(d)
+		case "relieving_letter":
+			due = fdate(lwd.Add(time.Duration(rp.RelievingLetter.Days) * day))
+		case "gratuity":
+			due = fdate(lwd.Add(time.Duration(rp.Gratuity.DueDays) * day))
+		case "asset_return":
+			due, _ = a.assetDue(c, StepDef{Impl: "asset_ack"})
+		}
+		if due == ob.DueDate {
+			continue
+		}
+		nb := *ob
+		nb.DueDate, nb.StartDate, nb.Status = due, c.BoundLWD, core.ClockOpen
+		_ = a.emit(core.Receipt{CaseID: c.ID, Action: "obligation.started", ActorType: "system",
+			Data: map[string]any{"obligation": nb, "retimed_from": ob.DueDate, "note": "last working day changed in the HRIS"}})
+	}
+}
+
+// taskForStep is the case's task for a step, open or not.
+func (a *App) taskForStep(caseID, stepID string) (core.Task, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, t := range a.tasks {
+		if t.CaseID == caseID && t.StepID == stepID {
+			return *t, true
+		}
+	}
+	return core.Task{}, false
+}
+
+// applyRevoked (D8): everything still open is cancelled, each with its
+// receipt, and the case closes. The account is not touched; one already
+// disabled is never re-enabled by Counterfoil (HR approval).
+func (a *App) applyRevoked(c *core.Case, ev joinerEvent) {
+	why := "the resignation was revoked in the HRIS"
+	if s := caseStepStatus(c, "disable"); s == core.StepDone || s == core.StepRunning {
+		a.openCaseInDoubt(c.ID, "the resignation was revoked after the account was disabled: Counterfoil does not re-enable it; re-enabling needs HR approval")
+	}
+	a.mu.Lock()
+	var aps []core.Approval
+	for _, ap := range a.approvals {
+		if ap.CaseID == c.ID && ap.Status == core.ApprovalOpen {
+			aps = append(aps, *ap)
+		}
+	}
+	var tasks []core.Task
+	for _, t := range a.tasks {
+		if t.CaseID == c.ID && t.Open {
+			tasks = append(tasks, *t)
+		}
+	}
+	a.mu.Unlock()
+	for i := range aps {
+		a.withdrawApproval(&aps[i], why)
+	}
+	for _, t := range tasks {
+		_ = a.emit(core.Receipt{CaseID: c.ID, StepID: t.StepID, Action: "task.done", ActorType: "system", ActorID: "intake",
+			Data: map[string]any{"task_id": t.ID, "cancelled": true, "note": why}})
+		a.stopEscalation(t.ID, why)
+	}
+	inst := dojChangeInstance(fdate(a.today()), ev.Key)
+	if a.adminRowRef(c) != "" {
+		a.runNow(c.ID, "card_cancel@"+inst, why)
+	}
+	if a.committedRef(c.ID, "asset_ticket") != "" {
+		a.runNow(c.ID, "asset_cancel@"+inst, why)
+	}
+	for _, ob := range a.ObligationsFor(c.ID) {
+		if ob.Status != core.ClockClosed {
+			_ = a.emit(core.Receipt{CaseID: c.ID, Action: "obligation.closed", ActorType: "system", ActorID: "intake",
+				Data: map[string]any{"obligation_id": ob.ID, "cancelled": true, "reason": why + ": nothing is owed"}})
+		}
+	}
+	c, _ = a.Case(c.ID)
+	for id, st := range c.Steps {
+		if strings.Contains(id, "@") {
+			continue
+		}
+		switch st.Status {
+		case core.StepPending, core.StepWaiting, core.StepRunning:
+			a.setStep(c.ID, id, core.StepSkipped, "system:intake", false, "", "cancelled: "+why)
+		}
+	}
+	for _, tm := range a.TimersFor(c.ID) {
+		_ = a.CancelTimer(tm.ID, why)
+	}
+	_ = a.emit(core.Receipt{CaseID: c.ID, Action: "case.closed", ActorType: "system", ActorID: "intake",
+		Data: map[string]any{"statement": "closed: " + why + "; open work cancelled, the account untouched",
+			"hris_key": ev.Key, "retention": retentionFor(c.Package)}})
+	a.markApplied(ev, "resignation revoked: case closed")
+}
+
+// reassignLeaverWork (D11): once a leaver's access is off, the approvals
+// and tasks they hold on other cases go to their manager (the first one in
+// the reporting line with a sign-in), else to HR Ops, each with a receipt.
+func (a *App) reassignLeaverWork(c *core.Case) {
+	if c.Package != "exits" || caseStepStatus(c, "disable") != core.StepDone || c.Facts["work_reassigned"] == true {
+		return
+	}
+	var leaver string
+	for _, u := range a.Users() {
+		if u.EmpID != "" && u.EmpID == c.EmployeeID {
+			leaver = u.ID
+		}
+	}
+	if leaver != "" {
+		to, why := a.leaverSuccessor(c.EmployeeID)
+		a.mu.Lock()
+		var aps []core.Approval
+		for _, ap := range a.approvals {
+			if ap.ApproverID == leaver && ap.Status == core.ApprovalOpen && ap.CaseID != c.ID {
+				aps = append(aps, *ap)
+			}
+		}
+		var tasks []core.Task
+		for _, t := range a.tasks {
+			if t.UserID == leaver && t.Open && t.CaseID != c.ID {
+				tasks = append(tasks, *t)
+			}
+		}
+		a.mu.Unlock()
+		for _, ap := range aps {
+			_ = a.emit(core.Receipt{CaseID: ap.CaseID, StepID: ap.StepID, Action: "approval.reassigned", ActorType: "system",
+				ActorID: "kernel", Data: map[string]any{"approval_id": ap.ID, "from": leaver, "to": to, "why": why}})
+		}
+		for _, t := range tasks {
+			_ = a.emit(core.Receipt{CaseID: t.CaseID, StepID: t.StepID, Action: "task.reassigned", ActorType: "system",
+				ActorID: "kernel", Data: map[string]any{"task_id": t.ID, "from": leaver, "to": to, "why": why}})
+		}
+	}
+	_ = a.emit(core.Receipt{CaseID: c.ID, Action: "case.updated", ActorType: "system", ActorID: "kernel",
+		Data: map[string]any{"facts": map[string]any{"work_reassigned": true}}})
+}
+
+// leaverSuccessor is who takes a leaver's work, and why.
+func (a *App) leaverSuccessor(empID string) (string, string) {
+	emp, _ := a.Employee(empID)
+	mid := emp.ManagerID
+	for hop := 0; hop < 3 && mid != "" && mid != empID; hop++ {
+		for _, u := range a.Users() {
+			if u.EmpID == mid {
+				return u.ID, "the leaver's access is off: reassigned to their manager (reporting line)"
+			}
+		}
+		m, ok := a.Employee(mid)
+		if !ok {
+			break
+		}
+		mid = m.ManagerID
+	}
+	return a.taskOwner(core.Task{Role: "hrops"}), "the leaver's access is off and no manager in the reporting line has a sign-in: reassigned to HR Ops"
 }

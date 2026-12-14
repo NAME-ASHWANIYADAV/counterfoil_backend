@@ -39,6 +39,7 @@ func (a *App) Tick() {
 		if c.Status != core.CaseOpen {
 			continue
 		}
+		a.reassignLeaverWork(c)
 		a.Evaluate(c.ID)
 		// The deadline monitor keeps watching until every clock closes.
 		for _, def := range a.StepDefs(c) {

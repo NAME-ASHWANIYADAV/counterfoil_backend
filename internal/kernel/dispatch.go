@@ -306,6 +306,10 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["ticket_id"] = factStr(c, "withdraw_ticket")
 		args["status"] = "closed"
 		args["note"] = "closed: the candidate withdrew before joining"
+		if c.Package == "exits" {
+			args["ticket_id"] = a.committedRef(c.ID, "asset_ticket")
+			args["note"] = "closed: the resignation was revoked; nothing to return"
+		}
 	case "directory.disable", "directory.account.enable", "directory.account.disable", "directory.account.delete", "directory.sessions.revoke":
 		args["email"] = emp.Email
 	case "directory.account.create":

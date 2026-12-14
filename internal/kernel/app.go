@@ -564,6 +564,14 @@ func (a *App) apply(r core.Receipt) {
 			a.tasks[cp.ID] = &cp
 			a.noteID("task", cp.ID)
 		}
+	case "task.reassigned":
+		if t := a.tasks[str(d, "task_id")]; t != nil {
+			t.UserID = str(d, "to")
+		}
+	case "approval.reassigned":
+		if ap := a.approvals[str(d, "approval_id")]; ap != nil {
+			ap.ApproverID = str(d, "to")
+		}
 	case "task.acknowledged":
 		a.acked[str(d, "task_id")] = true
 	case "task.done":
@@ -594,7 +602,7 @@ func (a *App) apply(r core.Receipt) {
 		a.applyTimer(r)
 	case "hris.event":
 		a.hrisSeen[str(d, "key")] = true
-		if strings.HasPrefix(str(d, "type"), "joiner.") {
+		if t := str(d, "type"); strings.HasPrefix(t, "joiner.") || separationChange[t] {
 			a.joinerQueue = append(a.joinerQueue, joinerEvent{
 				Key: str(d, "key"), Type: str(d, "type"), AssociateID: str(d, "associate_id"),
 				CaseID: str(d, "case_id"), Data: asMap(d["data"]),

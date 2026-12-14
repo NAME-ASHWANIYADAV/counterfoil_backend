@@ -52,6 +52,18 @@
         "read_back": {"strategy": "none", "justification": "cfoil is the system of record for its own documents"},
         "required_evidence": "internal", "retry_safe": true, "reversibility": "reversible"}},
     {"id": "monitor", "n": 23, "title": "Deadline monitor: open clocks watched until each closes on evidence", "kind": "rule", "impl": "deadline_monitor", "auto": true, "depends_on": ["letters"]},
-    {"id": "close", "n": 24, "title": "Case closed with its leaver-closure statement", "kind": "rule", "impl": "close_case", "auto": true, "depends_on": ["monitor"]}
+    {"id": "card_update", "n": 24, "title": "Revoke row's Date updated when the last working day changes", "kind": "effect", "auto": true, "trigger": "separation.lwd_changed", "depends_on": ["revoke_card"],
+      "effect": {"action": "cards.update", "target": "cards",
+        "read_back": {"strategy": "attributed", "collection": "cards/requests"},
+        "required_evidence": "attributed", "retry_safe": true, "reversibility": "reversible"}},
+    {"id": "card_cancel", "n": 25, "title": "Revoke row set to Request = Cancelled when the resignation is revoked", "kind": "effect", "auto": true, "trigger": "separation.revoked", "depends_on": ["revoke_card"],
+      "effect": {"action": "cards.cancel", "target": "cards",
+        "read_back": {"strategy": "attributed", "collection": "cards/requests"},
+        "required_evidence": "attributed", "retry_safe": true, "reversibility": "irreversible"}},
+    {"id": "asset_cancel", "n": 26, "title": "Laptop-return ticket closed with a note when the resignation is revoked", "kind": "effect", "auto": true, "trigger": "separation.revoked", "depends_on": ["asset_ticket"],
+      "effect": {"action": "itsm.ticket.cancel", "target": "itsm",
+        "read_back": {"strategy": "attributed", "collection": "itsm/tickets"},
+        "required_evidence": "attributed", "retry_safe": true, "reversibility": "irreversible"}},
+    {"id": "close", "n": 27, "title": "Case closed with its leaver-closure statement", "kind": "rule", "impl": "close_case", "auto": true, "depends_on": ["monitor"]}
   ]
 }

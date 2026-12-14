@@ -121,6 +121,8 @@ func (a *App) applyJoinerChange(ev joinerEvent) bool {
 		return a.applyDOJChange(ev)
 	case intake.JoinerWithdrawn:
 		return a.applyWithdrawal(ev)
+	case intake.SeparationLWDChanged, intake.SeparationRevoked, intake.SeparationTerminated:
+		return a.applySeparationChange(ev)
 	}
 	return false
 }

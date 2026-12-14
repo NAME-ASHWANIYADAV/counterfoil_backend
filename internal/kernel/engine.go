@@ -33,6 +33,7 @@ func (a *App) Tick() {
 	a.processJoinerEvents()
 	a.runTimers()
 	a.esignSweep()
+	a.flushRefusals()
 	for _, c := range a.Cases() {
 		if c.Status != core.CaseOpen {
 			continue

@@ -1,11 +1,14 @@
 package kernel
 
 import (
+	"fmt"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
 
 	"counterfoil/internal/core"
+	"counterfoil/internal/mocksrv"
 )
 
 // testClock is the kernel's interval clock, moved by hand.
@@ -109,5 +112,47 @@ func TestSweepTimingSurvivesRestart(t *testing.T) {
 	b.Tick()
 	if got := e.reads(t, env); got != 2 {
 		t.Fatalf("reads after the restart's sweep = %d, want 2", got)
+	}
+}
+
+// A flood of forged webhooks cannot fill the chain: at most one refusal
+// receipt per 10-minute window, the rest counted into one aggregate
+// receipt once the window closes, no per-body memory, and a valid signed
+// webhook is still handled.
+func TestForgedWebhookFloodBounded(t *testing.T) {
+	e, clk := newSweepEnv(t)
+	id, env := e.sent(t)
+	refusals := func() (n, counted int) {
+		for _, r := range e.a.Receipts(0, "") {
+			if r.Action == "esign.webhook.refused" {
+				n++
+				c, _ := r.Data["count"].(float64)
+				counted += int(c)
+			}
+		}
+		return
+	}
+	for i := 0; i < 1000; i++ {
+		body := []byte(fmt.Sprintf(`{"data":{"envelopeId":"%s","n":%d}}`, env, i))
+		h := http.Header{}
+		h.Set("X-DocuSign-Signature-1", mocksrv.ConnectSignature("wrong-key", body))
+		if code, _ := e.a.ESignHook(body, h); code != 401 {
+			t.Fatalf("forged post %d = %d", i, code)
+		}
+	}
+	if n, _ := refusals(); n != 1 {
+		t.Fatalf("refusal receipts in one window = %d, want 1", n)
+	}
+	// A valid signed webhook is still handled.
+	e.admin(t, "/admin/esign/envelopes/"+env+"/status?status=completed")
+	if stepStatus(e.a, id, "signature") != core.StepDone {
+		t.Fatal("a valid webhook was not handled after the flood")
+	}
+	// The window closes: one aggregate receipt accounts for every refusal.
+	clk.Set(sweepT0.Add(11 * time.Minute))
+	e.a.Tick()
+	n, counted := refusals()
+	if n != 2 || counted != 1000 {
+		t.Fatalf("after the window: %d receipts counting %d refusals, want 2 and 1000", n, counted)
 	}
 }

@@ -156,8 +156,8 @@ func TestB7ForgedOrUnsignedWebhookRefused(t *testing.T) {
 			}
 		}
 	}
-	if refusals != 2 {
-		t.Fatalf("refusal receipts = %d, want 2", refusals)
+	if refusals != 1 {
+		t.Fatalf("refusal receipts = %d, want 1 (one per window; the rest are counted)", refusals)
 	}
 }
 

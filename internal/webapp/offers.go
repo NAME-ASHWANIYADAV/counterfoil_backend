@@ -119,6 +119,9 @@ func (s *Server) offerDocument(w http.ResponseWriter, r *http.Request) {
 // Connect HMAC, which the kernel checks before reading anything. What a
 // verified message says is only a hint to read the envelope back.
 func (s *Server) docusignHook(w http.ResponseWriter, r *http.Request) {
+	if !s.limitHook(w, r) {
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		http.Error(w, "unreadable body", http.StatusBadRequest)

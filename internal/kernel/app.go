@@ -121,11 +121,12 @@ type App struct {
 	inflight   map[string]bool
 	reconTried map[string]time.Time // last tick reconciliation per intent key
 
-	esignMu      sync.Mutex           // serialises webhook handling and envelope reads
-	esignSeen    map[string]bool      // webhook keys already receipted (rebuilt on replay)
-	esignRefused map[string]bool      // refused webhook bodies by hash (memory)
-	esignSwept   time.Time            // last sweep (rebuilt from esign.sweep receipts)
-	esignRead    map[string]time.Time // last read per envelope id (rebuilt from esign.envelope.read)
+	esignMu     sync.Mutex           // serialises webhook handling and envelope reads
+	esignSeen   map[string]bool      // webhook keys already receipted (rebuilt on replay)
+	refusedWin  time.Time            // start of the current refusal window (memory)
+	refusedLeft int                  // refusals in that window not yet receipted
+	esignSwept  time.Time            // last sweep (rebuilt from esign.sweep receipts)
+	esignRead   map[string]time.Time // last read per envelope id (rebuilt from esign.envelope.read)
 }
 
 type ChatMsg struct {
@@ -191,7 +192,7 @@ func New(cfg Config) (*App, error) {
 		counters: map[string]int{}, chatLog: map[string][]ChatMsg{},
 		hrisSeen: map[string]bool{}, timers: map[string]*Timer{},
 		acked: map[string]bool{}, hrisApplied: map[string]bool{},
-		esignSeen: map[string]bool{}, esignRefused: map[string]bool{}, esignRead: map[string]time.Time{},
+		esignSeen: map[string]bool{}, esignRead: map[string]time.Time{},
 	}
 	a.docs = DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
 	a.router = NewRouter(a)

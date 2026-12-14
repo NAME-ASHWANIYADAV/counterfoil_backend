@@ -1,6 +1,7 @@
 package webapp
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -104,5 +105,37 @@ func TestDocuSignHookNeedsHMACNotSession(t *testing.T) {
 	}
 	if rec := get(s, nil, "/hooks/docusign"); rec.Code == http.StatusOK {
 		t.Fatal("GET /hooks/docusign answered")
+	}
+}
+
+// /hooks/docusign is rate limited per source address before anything is
+// verified, and the limiter's memory stays bounded however many
+// addresses call.
+func TestDocuSignHookRateLimited(t *testing.T) {
+	s, _, _ := newOfferServer(t)
+	post := func(ip string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/hooks/docusign", strings.NewReader(`{}`))
+		req.RemoteAddr = ip + ":40000"
+		s.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	limited := 0
+	for i := 0; i < hookPerMinute+20; i++ {
+		if post("203.0.113.7") == http.StatusTooManyRequests {
+			limited++
+		}
+	}
+	if limited != 20 {
+		t.Fatalf("limited %d posts, want 20", limited)
+	}
+	if code := post("203.0.113.8"); code != http.StatusUnauthorized {
+		t.Fatalf("another address = %d, want 401 (not limited)", code)
+	}
+	for i := 0; i < 3*hookMaxSources; i++ {
+		post(fmt.Sprintf("198.51.%d.%d", i/250, i%250))
+	}
+	if n := s.hookLimiter.size(); n > hookMaxSources {
+		t.Fatalf("limiter holds %d addresses, cap %d", n, hookMaxSources)
 	}
 }

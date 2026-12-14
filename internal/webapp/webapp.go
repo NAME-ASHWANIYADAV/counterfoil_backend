@@ -38,6 +38,7 @@ type Server struct {
 	exportDir   string
 	lastAudit   []audit.Check
 	lastAuditAt time.Time
+	hookLimiter *ipLimiter // per-address limit on /hooks/docusign
 }
 
 func New(app *kernel.App) (*Server, error) {
@@ -92,7 +93,7 @@ func New(app *kernel.App) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{app: app, tmpl: t, mux: http.NewServeMux(),
-		sessions: map[string]string{}, flash: map[string]string{},
+		sessions: map[string]string{}, flash: map[string]string{}, hookLimiter: newIPLimiter(),
 		exportDir: filepath.Join(app.Config().DataDir, "..", "..", "export")}
 	s.routes()
 	return s, nil

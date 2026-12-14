@@ -100,20 +100,56 @@ func (a *App) duplicateWebhook() bool {
 	return ok && inj.TakeDuplicateWebhook()
 }
 
-// refuseWebhook receipts a refusal once per distinct body. The payload
-// carries the signer's name and address, so only its hash and size go in.
+// refusedWindow bounds what refused webhooks can write: the first refusal
+// in a window is receipted at once, later ones are only counted, and the
+// count goes into one aggregate receipt when the window closes.
+const refusedWindow = 10 * time.Minute
+
+// refuseWebhook records a refused webhook. The payload carries the
+// signer's name and address and the sender is unauthenticated, so only the
+// body's hash and size are kept, and at most one receipt per window is
+// written however many arrive.
 func (a *App) refuseWebhook(body []byte, reason string) {
-	sum := core.Hash(body)
+	a.flushRefusals()
 	a.esignMu.Lock()
-	seen := a.esignRefused[sum]
-	a.esignRefused[sum] = true
+	now := a.now()
+	first := a.refusedWin.IsZero()
+	if first {
+		a.refusedWin = now
+	} else {
+		a.refusedLeft++
+	}
+	win := a.refusedWin
 	a.esignMu.Unlock()
-	if seen {
+	if !first {
 		return
 	}
 	_ = a.emit(core.Receipt{Action: "esign.webhook.refused", ActorType: "system", ActorID: "hooks/docusign",
-		Data: map[string]any{"reason": reason, "body_sha256": sum, "bytes": len(body),
-			"note": "nothing in the message was read or acted on"}})
+		Data: map[string]any{"reason": reason, "body_sha256": core.Hash(body), "bytes": len(body), "count": 1,
+			"window_start": win.UTC().Format(time.RFC3339),
+			"note":         "nothing in the message was read or acted on; further refusals in this 10-minute window are counted, not receipted one by one"}})
+}
+
+// flushRefusals closes a refusal window that has run its length, writing
+// one aggregate receipt for the refusals counted in it; the next refusal
+// starts a new window.
+func (a *App) flushRefusals() {
+	a.esignMu.Lock()
+	now := a.now()
+	if a.refusedWin.IsZero() || now.Sub(a.refusedWin) < refusedWindow {
+		a.esignMu.Unlock()
+		return
+	}
+	n, win := a.refusedLeft, a.refusedWin
+	a.refusedLeft, a.refusedWin = 0, time.Time{}
+	a.esignMu.Unlock()
+	if n == 0 {
+		return
+	}
+	_ = a.emit(core.Receipt{Action: "esign.webhook.refused", ActorType: "system", ActorID: "hooks/docusign",
+		Data: map[string]any{"reason": "HMAC signature missing or invalid (aggregate)", "count": n,
+			"window_start": win.UTC().Format(time.RFC3339), "window_end": win.Add(refusedWindow).UTC().Format(time.RFC3339),
+			"note": "refused webhooks counted in this window after the first; nothing in them was read"}})
 }
 
 func (a *App) handleConnect(body []byte) (int, string) {

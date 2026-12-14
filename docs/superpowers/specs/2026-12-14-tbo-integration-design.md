@@ -60,23 +60,25 @@ Darwinbox stays the system of record. We never reverse-engineer it or any other 
 
 ### 3.2 Packages stay vendor-neutral
 
-Packages name actions only, for example `itsm.ticket.create`, `directory.account.create`, `mail.send` and `esign.envelope.create`. `bindings.json` maps an action family to an adapter:
+Packages name actions only, for example `itsm.ticket.create`, `directory.account.create`, `mail.send` and `esign.envelope.create`. An action's **family** is the text before its first dot. `bindings.json` maps each family to an adapter:
 
 ```json
 {
   "format": "counterfoil.bindings/v1",
-  "hris": "darwinbox_standin",
-  "itsm": "zoho_desk",
-  "directory": "entra",
-  "mail": "outlook",
-  "chat": "teams",
-  "esign": "docusign",
-  "facilities": "admin_standin",
-  "payroll": "payroll_standin"
+  "families": {
+    "itsm": "zoho_desk",
+    "directory": "entra",
+    "mail": "outlook",
+    "chat": "teams",
+    "esign": "docusign",
+    "cards": "admin_standin",
+    "payroll": "payroll_standin",
+    "canary": "standin"
+  }
 }
 ```
 
-The existing action names (`directory.disable`, `cards.revoke`, `payroll.stage`, `payroll.release`) stay as aliases, so the exit package keeps working unchanged.
+The `cards` family is the Admin (facilities) stand-in. Existing action names (`directory.disable`, `cards.revoke`, `payroll.stage`, `payroll.release`) keep their meaning, so the exit package works unchanged. In Phase 1 every family is bound to `standin`, so behaviour stays exactly as it is today.
 
 ### 3.3 Adapter interface
 
@@ -139,7 +141,8 @@ The existing branches (false OK → in doubt, one careful retry on a transport e
 Fields follow three rules:
 - **`identity_fields`** feed the intent key. When a mutable field changes, such as the DOJ, the result is an *update* intent on the same record, never a second create.
 - Any field outside `write_fields` is **refused with a receipt**.
-- `cfoil check` refuses a package whose effects send fields outside the bound adapter's contract.
+- `cfoil check` refuses a package that has an effect action with no entry in the bound adapter's contract. The field allowlist itself is enforced at dispatch time, because the kernel builds effect arguments; packages do not declare them.
+- An empty `identity_fields` means *all* arguments, which is today's behaviour. Money actions keep it that way, so a changed amount can never reuse an earlier intent.
 
 ### 3.5 Per-system notes
 
@@ -175,7 +178,9 @@ Together with Find-before-send, a restart re-derives the same references and fin
 
 ## 4. Darwinbox stand-in
 
-**Loader.** It reads the `Master Data` sheet (1,951 rows, 56 columns) into the stand-in's store.
+**Loader.** It reads the `Master Data` sheet (1,951 rows, 56 columns) into the stand-in's store. The reader uses Go's standard library only (`archive/zip` and `encoding/xml`).
+
+**The file is never committed.** The path comes from `CFOIL_HRIS_XLSX`: a local path on our machines, and a Render *Secret File* on the deployment. Tests use a small synthetic workbook that they build themselves.
 
 **Dates.** Parsing is strict per column:
 
@@ -471,8 +476,8 @@ Every phase ends with tests green, that phase's drills passing, a deploy to Rend
 | Phase | Dates | Scope | Gate |
 |---|---|---|---|
 | 0 · Accounts (team) | 14–15 Dec | DocuSign developer account + integration key + RSA key + consent; Zoho Desk free (India) + self client + refresh token + org ID; Azure free → Entra tenant + app registration + admin consent; one Business Basic seat on a service user + a Teams team and channel; test-mailbox allowlist; Render environment variables | A "hello" call succeeds on every system |
-| 1 · Foundation | 15–16 Dec | Adapter interface, registry, bindings, contracts, field policy; `dispatch.go` refactor (mocksrv becomes the stand-in adapter); identity fields in the intent key; deterministic case IDs; Find-before-send; fault injector; Darwinbox stand-in + xlsx loader + data-quality report + demo clock; intake poller + circuit breaker; real-API spikes | **All existing tests, drills and the 10-check offline audit pass unchanged**; spike results written down |
-| 2 · Real adapters | 16–17 Dec | Zoho Desk, Entra, Outlook, Teams, DocuSign; token managers; adapter health page; recipient redirect | I-drills pass against the sandboxes |
+| 1 · Foundation | 15–16 Dec | Adapter interface, registry, bindings, contracts, field policy; `dispatch.go` refactor (mocksrv becomes the stand-in adapter); identity fields in the intent key; deterministic case IDs; Find-before-send; fault injector; Darwinbox stand-in + xlsx loader + data-quality report + demo clock; intake poller + circuit breaker | **All existing tests, drills and the 10-check offline audit pass unchanged** |
+| 2 · Real adapters | 16–17 Dec | Real-API spikes first (they need the Phase 0 accounts); then Zoho Desk, Entra, Outlook, Teams, DocuSign; token managers; adapter health page; recipient redirect; the investigation tool reads through adapters | Spike results written down; I-drills pass against the sandboxes |
 | 3 · Joiner readiness | 17–18 Dec | Vendor-neutral package; scheduler; working-day calendar; escalation ladder; readiness board; reschedule and withdraw; Admin acknowledgement | A1–A11 |
 | 4 · E-signature | 18–19 Dec | Offer template; maker and checker; envelope; Connect webhook; sweep; signed PDF store; Darwinbox write-back → Journey A | B1–B11 |
 | 5 · Milestones | 19–20 Dec | Month-day index; eligibility; templates; mail + Teams digest; preferences; catch-up | C1–C14 |

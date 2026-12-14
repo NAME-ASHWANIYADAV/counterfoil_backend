@@ -185,6 +185,7 @@ func (a *App) handleConnect(body []byte) (int, string) {
 	if err := a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "esign.webhook.received",
 		ActorType: "system", ActorID: "hooks/docusign",
 		Data: map[string]any{"key": key, "envelope_id": env, "event": m.Event, "status_claimed": m.Data.EnvelopeSummary.Status,
+			"read_back": true, "at": a.now().UTC().Format(time.RFC3339Nano),
 			"note": "a hint to read the envelope back; the claim itself is never applied"}}); err != nil {
 		return http.StatusInternalServerError, "could not record the webhook"
 	}
@@ -236,7 +237,11 @@ func (a *App) readEnvelopeLocked(caseID, via string) {
 		return
 	}
 	env := factStr(c, "envelope_id")
-	at := a.now().UTC().Format(time.RFC3339Nano)
+	now := a.now()
+	at := now.UTC().Format(time.RFC3339Nano)
+	a.mu.Lock()
+	a.esignRead[env] = now
+	a.mu.Unlock()
 	rec, err := a.getEnvelope(env)
 	if err != nil {
 		_ = a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "esign.envelope.read", ActorType: "agent", ActorID: "esign_watch",
@@ -245,17 +250,22 @@ func (a *App) readEnvelopeLocked(caseID, via string) {
 	}
 	status := str(rec, "status")
 	ours := esign.CustomField(rec, esign.FieldRef) == factStr(c, "envelope_ref")
-	_ = a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "esign.envelope.read", ActorType: "agent", ActorID: "esign_watch",
-		Evidence: map[bool]string{true: core.EvAttributed, false: core.EvObserved}[ours],
-		Data: map[string]any{"envelope_id": env, "via": via, "at": at, "status": status,
-			"status_changed": str(rec, "statusChangedDateTime")}})
+	changed := status != factStr(c, "envelope_status")
+	if changed || !ours {
+		// An unchanged read is not receipted one by one: the sweep's (or
+		// the webhook's) receipt records that the envelope was read.
+		_ = a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "esign.envelope.read", ActorType: "agent", ActorID: "esign_watch",
+			Evidence: map[bool]string{true: core.EvAttributed, false: core.EvObserved}[ours],
+			Data: map[string]any{"envelope_id": env, "via": via, "at": at, "status": status,
+				"status_changed": str(rec, "statusChangedDateTime")}})
+	}
 	if !ours {
 		if c.Steps["signature"].Status == core.StepRunning {
 			a.openInDoubt(caseID, "signature", "", "hrops", fmt.Sprintf("envelope %s no longer carries our reference; a person looks", env), nil)
 		}
 		return
 	}
-	if status == factStr(c, "envelope_status") {
+	if !changed {
 		return
 	}
 	_ = a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "case.updated", ActorType: "agent", ActorID: "esign_watch",
@@ -316,25 +326,37 @@ func (a *App) esignSweep() {
 	if !due {
 		return
 	}
-	_ = a.emit(core.Receipt{Action: "esign.sweep", ActorType: "system", ActorID: "scheduler",
-		Data: map[string]any{"at": now.UTC().Format(time.RFC3339Nano), "awaiting": len(awaiting),
-			"rule": "every 20 minutes; at most one read per envelope per 15 minutes"}})
+	read := []string{}
 	for _, c := range awaiting {
-		a.sweepRead(c.ID, factStr(c, "envelope_id"), now)
+		if env := factStr(c, "envelope_id"); a.sweepRead(c.ID, env, now) {
+			read = append(read, env)
+		}
 	}
+	// One receipt per sweep names every envelope it read, so the read
+	// budget is rebuilt on replay without a receipt per unchanged read.
+	_ = a.emit(core.Receipt{Action: "esign.sweep", ActorType: "system", ActorID: "scheduler",
+		Data: map[string]any{"at": now.UTC().Format(time.RFC3339Nano), "awaiting": len(awaiting), "read": read,
+			"rule": "every 20 minutes; at most one read per envelope per 15 minutes"}})
 }
 
-// sweepRead reads one envelope unless it was read in the last 15 minutes.
+// sweepRead reads one envelope unless it was read in the last 15 minutes,
+// and reports whether it read.
 // The check is made under the same lock as webhook reads, so a webhook
 // and a sweep never both poll inside the window.
-func (a *App) sweepRead(caseID, env string, now time.Time) {
+func (a *App) sweepRead(caseID, env string, now time.Time) bool {
 	a.esignMu.Lock()
 	defer a.esignMu.Unlock()
+	if a.readRecently(env, now) {
+		return false
+	}
+	a.readEnvelopeLocked(caseID, "sweep")
+	return true
+}
+
+// readRecently reports whether env was read inside the 15-minute budget.
+func (a *App) readRecently(env string, now time.Time) bool {
 	a.mu.Lock()
 	last := a.esignRead[env]
 	a.mu.Unlock()
-	if !last.IsZero() && now.Sub(last) < esignPollMin {
-		return
-	}
-	a.readEnvelopeLocked(caseID, "sweep")
+	return !last.IsZero() && now.Sub(last) < esignPollMin
 }

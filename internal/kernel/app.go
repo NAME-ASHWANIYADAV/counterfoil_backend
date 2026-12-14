@@ -541,9 +541,24 @@ func (a *App) apply(r core.Receipt) {
 		a.applyReleased(d)
 	case "esign.webhook.received":
 		a.esignSeen[str(d, "key")] = true
+		if d["read_back"] == true {
+			if t, err := time.Parse(time.RFC3339Nano, str(d, "at")); err == nil {
+				a.esignRead[str(d, "envelope_id")] = t
+			}
+		}
 	case "esign.sweep":
 		if t, err := time.Parse(time.RFC3339Nano, str(d, "at")); err == nil {
 			a.esignSwept = t
+			read, _ := d["read"].([]any)
+			for _, x := range read {
+				if env, ok := x.(string); ok {
+					a.esignRead[env] = t
+				}
+			}
+			ss, _ := d["read"].([]string)
+			for _, env := range ss {
+				a.esignRead[env] = t
+			}
 		}
 	case "esign.envelope.read":
 		if t, err := time.Parse(time.RFC3339Nano, str(d, "at")); err == nil {

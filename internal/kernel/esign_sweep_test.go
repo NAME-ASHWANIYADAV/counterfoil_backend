@@ -156,3 +156,64 @@ func TestForgedWebhookFloodBounded(t *testing.T) {
 		t.Fatalf("after the window: %d receipts counting %d refusals, want 2 and 1000", n, counted)
 	}
 }
+
+// A read that finds the envelope unchanged writes no receipt: the sweep
+// receipt names what it read, and only a status change is receipted per
+// envelope.
+func TestEnvelopeReadReceiptOnlyOnChange(t *testing.T) {
+	e, clk := newSweepEnv(t)
+	id, env := e.sent(t)
+	for _, m := range []int{0, 20, 40} {
+		clk.Set(sweepT0.Add(time.Duration(m) * time.Minute))
+		e.a.Tick()
+	}
+	if got := e.reads(t, env); got != 3 {
+		t.Fatalf("reads = %d, want 3", got)
+	}
+	if n := countReceipts(e.a, id, "esign.envelope.read"); n != 0 {
+		t.Fatalf("read receipts for an unchanged envelope = %d, want 0", n)
+	}
+	if n := countAction(e.a, "esign.sweep"); n != 3 {
+		t.Fatalf("sweep receipts = %d, want 3", n)
+	}
+	e.admin(t, "/admin/esign/envelopes/"+env+"/status?status=delivered&webhook=none")
+	clk.Set(sweepT0.Add(60 * time.Minute))
+	e.a.Tick()
+	if n := countReceipts(e.a, id, "esign.envelope.read"); n != 1 {
+		t.Fatalf("read receipts after a status change = %d, want 1", n)
+	}
+}
+
+// signedHook posts a verified Connect message claiming status for env.
+func (e *hookEnv) signedHook(t *testing.T, env, status, changed string) int {
+	t.Helper()
+	body := []byte(`{"event":"envelope-` + status + `","data":{"envelopeId":"` + env +
+		`","envelopeSummary":{"status":"` + status + `","statusChangedDateTime":"` + changed + `"}}}`)
+	h := http.Header{}
+	h.Set("X-DocuSign-Signature-1", mocksrv.ConnectSignature(testConnectKey, body))
+	code, _ := e.a.ESignHook(body, h)
+	return code
+}
+
+// The budget survives a restart for webhook reads too: a webhook-prompted
+// read is on record, so the restarted sweep does not poll early.
+func TestWebhookReadBudgetSurvivesRestart(t *testing.T) {
+	e, clk := newSweepEnv(t)
+	_, env := e.sent(t)
+	clk.Set(sweepT0.Add(time.Minute))
+	e.signedHook(t, env, "delivered", "2026-12-15T09:01:00Z") // read 1, status claimed changed
+	cfg := e.a.Config()
+	if err := e.a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	clk.Set(sweepT0.Add(10 * time.Minute))
+	b, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	b.Tick()
+	if got := e.reads(t, env); got != 1 {
+		t.Fatalf("restart polled early: reads = %d, want 1", got)
+	}
+}

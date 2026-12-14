@@ -717,6 +717,14 @@ func (a *App) ResolveInDoubt(itemID, userID, resolution, note string) error {
 	if reserved && resolution != "retry" {
 		return fmt.Errorf("REFUSED: step %s is reserved (%s) — it can only be re-dispatched under its mandate, never closed or cancelled by hand", def.ID, def.Reserved)
 	}
+	if resolution == "confirmed_done" && def.Impl == "esign_watch" {
+		// A signature is done only when the e-signature system's own
+		// record, as last read back, shows the envelope completed.
+		if c, ok := a.Case(item.CaseID); ok && factStr(c, "envelope_status") != "completed" {
+			return fmt.Errorf("REFUSED: envelope %s was last read back as %q; a signature is done only when the e-signature system shows it completed",
+				factStr(c, "envelope_id"), factStr(c, "envelope_status"))
+		}
+	}
 	if err := a.emit(core.Receipt{
 		CaseID: item.CaseID, StepID: item.StepID, Action: "indoubt.resolved", ActorType: "human",
 		ActorID: userID, Data: map[string]any{"item_id": item.ID, "resolution": resolution,

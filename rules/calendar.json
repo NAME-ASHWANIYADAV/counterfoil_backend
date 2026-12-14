@@ -1,0 +1,16 @@
+{
+  "format": "counterfoil.calendar/v1",
+  "name": "Gurugram",
+  "note": "Sample holiday list for the Gurugram office, fixed-date holidays only. HR confirms the published list each year; moving festivals are added here, not in code.",
+  "weekend": ["Saturday", "Sunday"],
+  "holidays": {
+    "2026-10-02": "Gandhi Jayanti",
+    "2026-11-24": "Guru Nanak Jayanti (sample calendar)",
+    "2026-12-25": "Christmas Day",
+    "2027-01-01": "New Year's Day",
+    "2027-01-26": "Republic Day",
+    "2027-08-15": "Independence Day",
+    "2027-10-02": "Gandhi Jayanti",
+    "2027-12-25": "Christmas Day"
+  }
+}

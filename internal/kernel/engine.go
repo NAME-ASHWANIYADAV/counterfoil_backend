@@ -27,8 +27,9 @@ func (a *App) Start() {
 	}()
 }
 
-// Tick advances every open case and refreshes the clocks.
+// Tick fires due timers, advances every open case and refreshes the clocks.
 func (a *App) Tick() {
+	a.runTimers()
 	for _, c := range a.Cases() {
 		if c.Status != core.CaseOpen {
 			continue

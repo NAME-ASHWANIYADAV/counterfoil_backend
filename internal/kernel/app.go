@@ -80,6 +80,10 @@ type App struct {
 
 	router *Router
 
+	calendar *Calendar         // working days (rules/calendar.json)
+	timers   map[string]*Timer // rebuilt from timer receipts on replay
+	timerMu  sync.Mutex        // serialises firing
+
 	hrisSeen   map[string]bool // event keys already receipted (rebuilt on replay)
 	hrisHeld   []intake.Event  // held by the circuit breaker (memory; guarded by mu)
 	ingestMu   sync.Mutex
@@ -143,7 +147,7 @@ func New(cfg Config) (*App, error) {
 		indoubt: map[string]*core.InDoubtItem{}, tasks: map[string]*core.Task{},
 		obligations: map[string]*core.Obligation{}, canary: map[string]map[string]any{},
 		counters: map[string]int{}, chatLog: map[string][]ChatMsg{},
-		hrisSeen: map[string]bool{},
+		hrisSeen: map[string]bool{}, timers: map[string]*Timer{},
 	}
 	a.router = NewRouter(a)
 
@@ -211,6 +215,11 @@ func (a *App) loadStatics() error {
 		return fmt.Errorf("rules: %w", err)
 	}
 	a.rules = rp
+	cal, err := LoadCalendar(a.rulesFile("calendar.json"))
+	if err != nil {
+		return fmt.Errorf("calendar: %w", err)
+	}
+	a.calendar = cal
 	dirs, err := os.ReadDir(a.cfg.ExtDir)
 	if err != nil {
 		return fmt.Errorf("extensions: %w", err)
@@ -226,6 +235,11 @@ func (a *App) loadStatics() error {
 		a.packages[m.Name] = &Package{Manifest: *m, Dir: filepath.Join(a.cfg.ExtDir, d.Name())}
 	}
 	return nil
+}
+
+// rulesFile is the path of a rule file kept beside the rule pack.
+func (a *App) rulesFile(name string) string {
+	return filepath.Join(filepath.Dir(a.cfg.RulesPath), name)
 }
 
 func (a *App) bootstrap() error {
@@ -438,6 +452,8 @@ func (a *App) apply(r core.Receipt) {
 			}
 			ob.ClosedAt = r.TS
 		}
+	case "timer.set", "timer.fired", "timer.cancelled":
+		a.applyTimer(r)
 	case "hris.event":
 		a.hrisSeen[str(d, "key")] = true
 	case "hris.events.released":

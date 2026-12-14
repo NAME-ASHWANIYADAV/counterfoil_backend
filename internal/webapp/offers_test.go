@@ -2,6 +2,7 @@ package webapp
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -115,6 +116,8 @@ func TestDocuSignHookNeedsHMACNotSession(t *testing.T) {
 
 const hookTestKey = "webapp-test-connect-key" // a test value, not a secret
 
+// hookPost posts body to /hooks/docusign; sign=false sends a forged
+// signature (made with another key).
 func hookPost(s *Server, remote, xff string, body []byte, sign bool) int {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/hooks/docusign", strings.NewReader(string(body)))
@@ -122,21 +125,36 @@ func hookPost(s *Server, remote, xff string, body []byte, sign bool) int {
 	if xff != "" {
 		req.Header.Set("X-Forwarded-For", xff)
 	}
+	key := "not-the-key"
 	if sign {
-		req.Header.Set("X-DocuSign-Signature-1", mocksrv.ConnectSignature(hookTestKey, body))
+		key = hookTestKey
 	}
+	req.Header.Set("X-DocuSign-Signature-1", mocksrv.ConnectSignature(key, body))
 	s.Handler().ServeHTTP(rec, req)
 	return rec.Code
 }
 
+// countingBody records whether the handler read the request body.
+type countingBody struct {
+	r    io.Reader
+	read int
+}
+
+func (b *countingBody) Read(p []byte) (int, error) { n, err := b.r.Read(p); b.read += n; return n, err }
+
 func withHookKey(c *kernel.Config) { c.ConnectHMAC = hookTestKey }
 
 // /hooks/docusign checks the Connect HMAC first; only requests that fail
-// it count against their source's limit, so forged traffic from an
-// address cannot starve signed DocuSign webhooks from the same address.
+// it count against their source's limit, so signed webhooks never use up
+// a source's budget and forged traffic from one source limits only it.
 func TestDocuSignHookLimitsOnlyFailedHMAC(t *testing.T) {
 	s, _, _ := newOfferServer(t, withHookKey)
 	body := []byte(`{"data":{"envelopeId":"x"}}`)
+	for i := 0; i < 2*hookPerMinute; i++ {
+		if code := hookPost(s, "203.0.113.7:40000", "", body, true); code != http.StatusOK {
+			t.Fatalf("signed webhook %d = %d, want 200 (signed posts are not counted)", i, code)
+		}
+	}
 	limited := 0
 	for i := 0; i < hookPerMinute+20; i++ {
 		if hookPost(s, "203.0.113.7:40000", "", body, false) == http.StatusTooManyRequests {
@@ -146,13 +164,55 @@ func TestDocuSignHookLimitsOnlyFailedHMAC(t *testing.T) {
 	if limited != 20 {
 		t.Fatalf("limited %d forged posts, want 20", limited)
 	}
-	for i := 0; i < 5; i++ {
-		if code := hookPost(s, "203.0.113.7:40000", "", body, true); code != http.StatusOK {
-			t.Fatalf("signed webhook from a limited address = %d, want 200", code)
-		}
+	if code := hookPost(s, "203.0.113.8:40000", "", body, true); code != http.StatusOK {
+		t.Fatalf("a signed webhook from a fresh source = %d, want 200", code)
 	}
 	if code := hookPost(s, "203.0.113.8:40000", "", body, false); code != http.StatusUnauthorized {
 		t.Fatalf("another address = %d, want 401 (not limited)", code)
+	}
+}
+
+// Refusals are cheap: a post with no signature header is refused before
+// its body is read; a source already over its unverified budget is
+// refused before its body is read; and the body is capped at a realistic
+// Connect payload size.
+func TestDocuSignHookRefusesCheaply(t *testing.T) {
+	s, _, _ := newOfferServer(t, withHookKey)
+	post := func(remote string, body []byte, sig string) (int, int) {
+		cb := &countingBody{r: strings.NewReader(string(body))}
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/hooks/docusign", cb)
+		req.RemoteAddr = remote
+		if sig != "" {
+			req.Header.Set("X-DocuSign-Signature-1", sig)
+		}
+		s.Handler().ServeHTTP(rec, req)
+		return rec.Code, cb.read
+	}
+	big := []byte(`{"data":{"envelopeId":"x"},"pad":"` + strings.Repeat("a", 64<<10) + `"}`)
+	if code, read := post("192.0.2.1:1", big, ""); code != http.StatusUnauthorized || read != 0 {
+		t.Fatalf("unsigned post = %d after reading %d bytes, want 401 and nothing read", code, read)
+	}
+	forged := mocksrv.ConnectSignature("not-the-key", big)
+	refused, readOver := 0, 0
+	for i := 0; i < 1000; i++ {
+		code, read := post("192.0.2.2:1", big, forged)
+		if code == http.StatusTooManyRequests {
+			refused++
+			readOver += read
+		}
+	}
+	if refused != 1000-hookPerMinute || readOver != 0 {
+		t.Fatalf("forged flood: %d refused with %d bytes read, want %d refused and nothing read", refused, readOver, 1000-hookPerMinute)
+	}
+	small := []byte(`{"data":{"envelopeId":"x"}}`)
+	if code, _ := post("192.0.2.3:1", small, mocksrv.ConnectSignature(hookTestKey, small)); code != http.StatusOK {
+		t.Fatalf("a signed webhook from a fresh source during the flood = %d, want 200", code)
+	}
+	huge := []byte(`{"pad":"` + strings.Repeat("a", hookMaxBody) + `"}`)
+	code, read := post("192.0.2.4:1", huge, mocksrv.ConnectSignature(hookTestKey, huge))
+	if code != http.StatusRequestEntityTooLarge || read > hookMaxBody+1 {
+		t.Fatalf("oversized post = %d after reading %d bytes, want 413 and at most %d read", code, read, hookMaxBody+1)
 	}
 }
 

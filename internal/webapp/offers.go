@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"counterfoil/internal/core"
 	"counterfoil/internal/kernel"
@@ -116,19 +117,49 @@ func (s *Server) offerDocument(w http.ResponseWriter, r *http.Request) {
 
 // docusignHook receives DocuSign Connect webhooks. It takes no session and
 // names no role: the sender is a system, authenticated only by the
-// Connect HMAC, which is checked before anything is read. What a verified
-// message says is only a hint to read the envelope back. Only requests
-// that fail the HMAC count against their source's rate limit.
+// Connect HMAC, which is checked before anything in the body is read.
+// What a verified message says is only a hint to read the envelope back.
+//
+// Refusals are kept cheap. A post with no signature header is refused
+// before its body is read. A source that has already used its budget of
+// unverified posts is refused before its body is read (a signed webhook
+// from it too: DocuSign retries, and the sweep covers it). The body is
+// capped at hookMaxBody. Only a post whose HMAC fails counts against its
+// source, so signed webhooks never use up a budget.
 func (s *Server) docusignHook(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	src, now := hookSource(r), time.Now()
+	if s.hookLimiter.over(src, now) {
+		tooMany(w)
+		return
+	}
+	if r.Header.Get("X-DocuSign-Signature-1") == "" {
+		if !s.hookLimiter.allow(src, now) {
+			tooMany(w)
+			return
+		}
+		code, msg := s.app.ESignHook(nil, r.Header)
+		hookReply(w, code, msg)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, hookMaxBody+1))
 	if err != nil {
 		http.Error(w, "unreadable body", http.StatusBadRequest)
 		return
 	}
-	if !s.app.ConnectVerified(body, r.Header) && !s.limitHook(w, r) {
+	if len(body) > hookMaxBody {
+		s.hookLimiter.allow(src, now)
+		http.Error(w, "webhook body too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	if !s.app.ConnectVerified(body, r.Header) && !s.hookLimiter.allow(src, now) {
+		tooMany(w)
 		return
 	}
 	code, msg := s.app.ESignHook(body, r.Header)
+	hookReply(w, code, msg)
+}
+
+func hookReply(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(code)
 	_, _ = io.WriteString(w, msg+"\n")

@@ -14,8 +14,9 @@ import (
 // forged traffic cannot starve signed webhooks. DocuSign Connect sends far
 // fewer than this per minute; a missed webhook is covered by the sweep.
 const (
-	hookPerMinute  = 120  // unverified posts per source per minute
-	hookMaxSources = 1024 // sources remembered; when full, new sources are refused
+	hookPerMinute  = 120       // unverified posts per source per minute
+	hookMaxSources = 1024      // sources remembered; when full, new sources are refused
+	hookMaxBody    = 256 << 10 // bytes read from a webhook; Connect messages are far smaller
 )
 
 type hookWindow struct {
@@ -32,6 +33,15 @@ type ipLimiter struct {
 }
 
 func newIPLimiter() *ipLimiter { return &ipLimiter{wins: map[string]*hookWindow{}} }
+
+// over reports, without counting anything, whether key has already used
+// its budget in its current window.
+func (l *ipLimiter) over(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	w := l.wins[key]
+	return w != nil && now.Sub(w.start) < time.Minute && w.n >= hookPerMinute
+}
 
 func (l *ipLimiter) allow(key string, now time.Time) bool {
 	l.mu.Lock()
@@ -97,13 +107,8 @@ func hookSource(r *http.Request) string {
 	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
 }
 
-// limitHook answers 429 when the caller's source is over its limit. It is
-// called only for requests whose HMAC did not verify.
-func (s *Server) limitHook(w http.ResponseWriter, r *http.Request) bool {
-	if s.hookLimiter.allow(hookSource(r), time.Now()) {
-		return true
-	}
+// tooMany answers 429.
+func tooMany(w http.ResponseWriter) {
 	w.Header().Set("Retry-After", "60")
 	http.Error(w, "too many requests", http.StatusTooManyRequests)
-	return false
 }

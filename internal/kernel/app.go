@@ -106,6 +106,7 @@ type App struct {
 	contacts *core.Log         // personal contact details: kept out of receipts
 	offers   *OfferTemplates   // offer letter templates (rules/offers.json); nil if absent
 	docs     DocStore          // rendered documents by hash (out of the receipts)
+	signed   DocStore          // signed combined PDFs by hash (out of the receipts)
 
 	hrisSrc     HRISSource      // associate lookups for joiner intake; nil when none
 	joinerQueue []joinerEvent   // joiner events in receipt order (rebuilt on replay)
@@ -122,6 +123,7 @@ type App struct {
 	reconTried map[string]time.Time // last tick reconciliation per intent key
 
 	esignMu     sync.Mutex           // serialises webhook handling and envelope reads
+	docMu       sync.Mutex           // one signed-document download at a time
 	esignSeen   map[string]bool      // webhook keys already receipted (rebuilt on replay)
 	refusedWin  time.Time            // start of the current refusal window (memory)
 	refusedLeft int                  // refusals in that window not yet receipted
@@ -195,6 +197,7 @@ func New(cfg Config) (*App, error) {
 		esignSeen: map[string]bool{}, esignRead: map[string]time.Time{},
 	}
 	a.docs = DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
+	a.signed = DocStore{Dir: filepath.Join(cfg.DataDir, "documents", "signed"), Ext: ".pdf"}
 	a.router = NewRouter(a)
 	switch {
 	case cfg.HRISSource != nil:

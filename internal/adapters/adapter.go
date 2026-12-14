@@ -64,6 +64,12 @@ type Lister interface {
 	List(ctx context.Context, action, ref string) ([]Record, error)
 }
 
+// Documenter is an optional capability: download a record's document
+// (an e-signature envelope's combined signed PDF, for example).
+type Documenter interface {
+	Document(ctx context.Context, id string) ([]byte, error)
+}
+
 // Getter is an optional capability: read one record by the target's own
 // id (an e-signature envelope's status, for example).
 type Getter interface {

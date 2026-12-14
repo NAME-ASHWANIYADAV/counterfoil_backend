@@ -55,7 +55,37 @@ var (
 	_ adapters.Adapter = (*Adapter)(nil)
 	_ adapters.Lister  = (*Adapter)(nil)
 	_ adapters.Getter  = (*Adapter)(nil)
+
+	_ adapters.Documenter = (*Adapter)(nil)
 )
+
+// maxDocument bounds a combined-document download.
+const maxDocument = 16 << 20
+
+// Document downloads an envelope's combined document (the signed PDF).
+func (a *Adapter) Document(ctx context.Context, id string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", a.envelopes("/"+url.PathEscape(id)+"/documents/combined"), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/pdf")
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxDocument+1))
+	if err != nil {
+		return nil, fmt.Errorf("esign: download %s: %w", id, err)
+	}
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("esign: download %s returned %d", id, resp.StatusCode)
+	}
+	if len(b) > maxDocument {
+		return nil, fmt.Errorf("esign: document %s is larger than %d bytes", id, maxDocument)
+	}
+	return b, nil
+}
 
 // New builds the adapter. base is the API root (for the stand-in, the mock
 // server followed by /esign/restapi).

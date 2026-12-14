@@ -187,7 +187,8 @@ type InDoubtItem struct {
 	CaseID     string    `json:"case_id"`
 	StepID     string    `json:"step_id"`
 	IntentKey  string    `json:"intent_key,omitempty"`
-	OwnerRole  string    `json:"owner_role"` // hrops | payroll ...
+	OwnerRole  string    `json:"owner_role"`         // hrops | payroll ...
+	OwnerID    string    `json:"owner_id,omitempty"` // a named owner, when the case has one
 	Reason     string    `json:"reason"`
 	Evidence   []Fact    `json:"evidence,omitempty"`
 	Open       bool      `json:"open"`

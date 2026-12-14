@@ -152,7 +152,18 @@ func inrGroup(f float64) string {
 
 // DocStore keeps rendered documents by their SHA-256, beside the receipts
 // but out of them: a receipt carries the hash, the store the bytes.
-type DocStore struct{ Dir string }
+type DocStore struct {
+	Dir string
+	Ext string // file extension; "" means .html
+}
+
+func (d DocStore) path(hash string) string {
+	ext := d.Ext
+	if ext == "" {
+		ext = ".html"
+	}
+	return filepath.Join(d.Dir, hash+ext)
+}
 
 var hexHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -163,7 +174,7 @@ func (d DocStore) Put(doc []byte) (string, error) {
 	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
 		return "", err
 	}
-	p := filepath.Join(d.Dir, h+".html")
+	p := d.path(h)
 	if _, err := os.Stat(p); err == nil {
 		return h, nil
 	}
@@ -180,7 +191,7 @@ func (d DocStore) Get(hash string) ([]byte, error) {
 	if !hexHash.MatchString(hash) {
 		return nil, fmt.Errorf("not a document hash: %q", hash)
 	}
-	b, err := os.ReadFile(filepath.Join(d.Dir, hash+".html"))
+	b, err := os.ReadFile(d.path(hash))
 	if err != nil {
 		return nil, err
 	}

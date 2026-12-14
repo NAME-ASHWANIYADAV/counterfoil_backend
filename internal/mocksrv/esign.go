@@ -60,6 +60,8 @@ type esEnvelope struct {
 	TextCustomFields      []esTextField `json:"textCustomFields"`
 	Signers               []esSigner    `json:"signers"`
 	Documents             []esDocument  `json:"documents"`
+	DocMode               string        `json:"doc_mode,omitempty"`  // stand-in drill: "" | fail | unstable
+	DocReads              int           `json:"doc_reads,omitempty"` // downloads while unstable
 }
 
 // view is the envelope as the API returns it (documents are fetched on
@@ -136,6 +138,7 @@ func (s *Server) esignRoutes() {
 	s.mux.HandleFunc("GET "+esignBase+"/{id}/documents/combined", s.esCombined)
 	s.mux.HandleFunc("POST /admin/esign/envelopes/{id}/status", s.esAdminStatus)
 	s.mux.HandleFunc("POST /admin/esign/envelopes/{id}/webhook", s.esAdminWebhook)
+	s.mux.HandleFunc("POST /admin/esign/envelopes/{id}/document", s.esAdminDocument)
 	s.mux.HandleFunc("GET /admin/esign/stats", s.esStats)
 }
 
@@ -315,32 +318,103 @@ func (s *Server) esCorrect(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, map[string]any{"recipientUpdateResults": results})
 }
 
-// esCombined returns the envelope's documents as one file. The stand-in's
-// file is a labelled placeholder, not a real PDF rendering.
+// esCombined returns the envelope's documents as one PDF: a small real
+// PDF the stand-in generates from the envelope's own record (its id,
+// status, each document's SHA-256 and each signer's status), so the same
+// envelope state always yields the same bytes. A document knob makes the
+// download fail or differ on every call, for drills (B9).
 func (s *Server) esCombined(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	e, ok := s.es.Envelopes[r.PathValue("id")]
-	var b bytes.Buffer
+	var lines []string
+	mode := ""
 	if ok {
-		fmt.Fprintf(&b, "%%PDF-1.4\n%% e-signature stand-in: combined document, not a real PDF rendering\n")
-		fmt.Fprintf(&b, "%% envelope %s status %s\n", e.EnvelopeID, e.Status)
+		mode = e.DocMode
+		lines = append(lines, "Combined document (e-signature stand-in, not DocuSign)",
+			"Envelope "+e.EnvelopeID, "Status "+e.Status+" at "+e.StatusChangedDateTime)
 		for _, d := range e.Documents {
 			raw, _ := base64.StdEncoding.DecodeString(d.DocumentBase64)
-			sum := sha256.Sum256(raw)
-			fmt.Fprintf(&b, "%% document %s %s sha256 %x\n", d.DocumentID, d.Name, sum)
+			lines = append(lines, fmt.Sprintf("Document %s sha256 %x", d.DocumentID, sha256.Sum256(raw)))
 		}
 		for _, sg := range e.Signers {
-			fmt.Fprintf(&b, "%% signer %s status %s\n", sg.RecipientID, sg.Status)
+			lines = append(lines, "Signer "+sg.RecipientID+" "+sg.Status)
 		}
-		b.WriteString("%%EOF\n")
+		if mode == "unstable" {
+			e.DocReads++
+			lines = append(lines, fmt.Sprintf("Rendition %d", e.DocReads))
+		}
+	}
+	s.mu.Unlock()
+	switch {
+	case !ok:
+		esError(w, 404, "ENVELOPE_DOES_NOT_EXIST", "the envelope does not exist")
+		return
+	case mode == "fail":
+		esError(w, 500, "UNSPECIFIED_ERROR", "the combined document could not be generated (stand-in drill)")
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	_, _ = w.Write(simplePDF(lines))
+}
+
+// simplePDF renders lines of text as a one-page PDF 1.4 with a correct
+// cross-reference table.
+func simplePDF(lines []string) []byte {
+	var content bytes.Buffer
+	content.WriteString("BT /F1 11 Tf 56 780 Td 14 TL\n")
+	for _, l := range lines {
+		l = strings.NewReplacer("\\", "\\\\", "(", "\\(", ")", "\\)").Replace(l)
+		fmt.Fprintf(&content, "(%s) Tj T*\n", l)
+	}
+	content.WriteString("ET\n")
+	objs := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+		fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", content.Len(), content.String()),
+	}
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.4\n")
+	offs := make([]int, len(objs))
+	for i, o := range objs {
+		offs[i] = b.Len()
+		fmt.Fprintf(&b, "%d 0 obj\n%s\nendobj\n", i+1, o)
+	}
+	xref := b.Len()
+	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(objs)+1)
+	for _, o := range offs {
+		fmt.Fprintf(&b, "%010d 00000 n \n", o)
+	}
+	fmt.Fprintf(&b, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xref)
+	return b.Bytes()
+}
+
+// esAdminDocument sets how the envelope's combined document downloads:
+// ok, fail (an error) or unstable (different bytes every call).
+func (s *Server) esAdminDocument(w http.ResponseWriter, r *http.Request) {
+	mode := r.URL.Query().Get("mode")
+	switch mode {
+	case "ok", "fail", "unstable":
+	default:
+		esError(w, 400, "INVALID_MODE", "mode must be ok, fail or unstable")
+		return
+	}
+	s.mu.Lock()
+	e, ok := s.es.Envelopes[r.PathValue("id")]
+	if ok {
+		e.DocMode = mode
+		if mode == "ok" {
+			e.DocMode = ""
+		}
+		s.saveESign()
 	}
 	s.mu.Unlock()
 	if !ok {
 		esError(w, 404, "ENVELOPE_DOES_NOT_EXIST", "the envelope does not exist")
 		return
 	}
-	w.Header().Set("Content-Type", "application/pdf")
-	_, _ = w.Write(b.Bytes())
+	jsonOut(w, 200, map[string]any{"envelopeId": e.EnvelopeID, "document": mode})
 }
 
 func (s *Server) esStats(w http.ResponseWriter, r *http.Request) {

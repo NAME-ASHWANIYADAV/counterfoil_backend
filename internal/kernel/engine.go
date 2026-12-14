@@ -41,7 +41,7 @@ func (a *App) Tick() {
 		a.Evaluate(c.ID)
 		// The deadline monitor keeps watching until every clock closes.
 		for _, def := range a.StepDefs(c) {
-			if def.Impl == "deadline_monitor" || def.Impl == "admin_row" {
+			if def.Impl == "deadline_monitor" || def.Impl == "admin_row" || def.Impl == "esign_document" {
 				if st := c.Steps[def.ID]; st != nil && st.Status == core.StepRunning {
 					a.runImpl(c.ID, def)
 				}
@@ -629,9 +629,14 @@ func (a *App) SkipTask(taskID, userID string) error {
 // ---------------------------------------------------------------- in doubt
 
 func (a *App) openInDoubt(caseID, stepID, intentKey, ownerRole, reason string, ev []core.Fact) {
+	a.openInDoubtTo(caseID, stepID, intentKey, ownerRole, "", reason, ev)
+}
+
+// openInDoubtTo is openInDoubt with a named owner (ownerID, a user id).
+func (a *App) openInDoubtTo(caseID, stepID, intentKey, ownerRole, ownerID, reason string, ev []core.Fact) {
 	it := core.InDoubtItem{
 		ID: fmt.Sprintf("ID-%04d", a.next("indoubt")), CaseID: caseID, StepID: stepID,
-		IntentKey: intentKey, OwnerRole: ownerRole, Reason: reason, Evidence: ev,
+		IntentKey: intentKey, OwnerRole: ownerRole, OwnerID: ownerID, Reason: reason, Evidence: ev,
 		Open: true, Created: time.Now().UTC(),
 	}
 	_ = a.emit(core.Receipt{
@@ -892,6 +897,8 @@ func (a *App) runImpl(caseID string, def StepDef) {
 		a.adminRowCheck(caseID, def)
 	case "esign_watch":
 		a.watchEnvelope(caseID, def)
+	case "esign_document":
+		a.fetchSignedDocument(caseID, def)
 	case "deadline_monitor":
 		// Completes when every clock for the case is closed. A journey
 		// that declares no clocks has nothing to watch — done, and says so.

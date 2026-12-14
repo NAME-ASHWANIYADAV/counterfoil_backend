@@ -174,6 +174,16 @@ func (i *Injector) Get(ctx context.Context, action, id string) (adapters.Record,
 	return g.Get(ctx, action, id)
 }
 
+// Document passes through to the wrapped adapter when it can download
+// documents.
+func (i *Injector) Document(ctx context.Context, id string) ([]byte, error) {
+	d, ok := i.inner.(adapters.Documenter)
+	if !ok {
+		return nil, fmt.Errorf("adapter %s cannot download documents", i.inner.Name())
+	}
+	return d.Document(ctx, id)
+}
+
 // TakeDuplicateWebhook reports whether the next verified webhook should be
 // handled twice, and counts the use.
 func (i *Injector) TakeDuplicateWebhook() bool {

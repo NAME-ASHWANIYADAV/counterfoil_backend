@@ -28,7 +28,7 @@
 - After every task, `go vet ./...` and `go test ./...` must pass.
 - Engineering bar: this is a production integration, not a prototype.
   - Every behaviour is written test-first.
-  - Every task gets a spec-compliance review and a code-quality review before the next task starts.
+  - Tasks run in batches; one review at the end of each phase, fixing real bugs only (changed 14 Dec at the team's request).
   - A task counts as done only on test and command output, never on a claim.
 
 ## File map (Phase 1)

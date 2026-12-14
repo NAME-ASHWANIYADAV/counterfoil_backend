@@ -195,6 +195,33 @@ func (e *hookEnv) signedHook(t *testing.T, env, status, changed string) int {
 	return code
 }
 
+// A webhook prompts a read only within the per-envelope 15-minute budget,
+// unless it reports a status change, which is read at once.
+func TestWebhookReadRespectsBudget(t *testing.T) {
+	e, clk := newSweepEnv(t)
+	_, env := e.sent(t)
+	e.a.Tick() // T0: sweep read 1
+	clk.Set(sweepT0.Add(5 * time.Minute))
+	if code := e.signedHook(t, env, "sent", "2026-12-15T09:05:00Z"); code != 200 {
+		t.Fatalf("code %d", code)
+	}
+	if got := e.reads(t, env); got != 1 {
+		t.Fatalf("a webhook with no status change read inside the budget: reads = %d, want 1", got)
+	}
+	clk.Set(sweepT0.Add(6 * time.Minute))
+	if code := e.signedHook(t, env, "delivered", "2026-12-15T09:06:00Z"); code != 200 {
+		t.Fatalf("code %d", code)
+	}
+	if got := e.reads(t, env); got != 2 {
+		t.Fatalf("a webhook reporting a status change was not read: reads = %d, want 2", got)
+	}
+	clk.Set(sweepT0.Add(25 * time.Minute))
+	e.signedHook(t, env, "sent", "2026-12-15T09:25:00Z")
+	if got := e.reads(t, env); got != 3 {
+		t.Fatalf("a webhook past the budget was not read: reads = %d, want 3", got)
+	}
+}
+
 // The budget survives a restart for webhook reads too: a webhook-prompted
 // read is on record, so the restarted sweep does not poll early.
 func TestWebhookReadBudgetSurvivesRestart(t *testing.T) {

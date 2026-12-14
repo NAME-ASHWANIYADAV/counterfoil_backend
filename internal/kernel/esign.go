@@ -182,12 +182,24 @@ func (a *App) handleConnect(body []byte) (int, string) {
 			Data: map[string]any{"envelope_id": env, "reason": "no awaited offer carries this envelope"}})
 		return http.StatusOK, "ignored: no matching offer"
 	}
+	// A webhook reporting a status change is read at once; any other is
+	// held to the per-envelope read budget, like the sweep.
+	now := a.now()
+	c, _ := a.Case(caseID)
+	claimsChange := m.Data.EnvelopeSummary.Status != factStr(c, "envelope_status")
+	read := claimsChange || !a.readRecently(env, now)
+	note := "a hint to read the envelope back; the claim itself is never applied"
+	if !read {
+		note = "no status change reported and the envelope was read in the last 15 minutes: not read again (the sweep covers it)"
+	}
 	if err := a.emit(core.Receipt{CaseID: caseID, StepID: "signature", Action: "esign.webhook.received",
 		ActorType: "system", ActorID: "hooks/docusign",
 		Data: map[string]any{"key": key, "envelope_id": env, "event": m.Event, "status_claimed": m.Data.EnvelopeSummary.Status,
-			"read_back": true, "at": a.now().UTC().Format(time.RFC3339Nano),
-			"note": "a hint to read the envelope back; the claim itself is never applied"}}); err != nil {
+			"read_back": read, "at": now.UTC().Format(time.RFC3339Nano), "note": note}}); err != nil {
 		return http.StatusInternalServerError, "could not record the webhook"
+	}
+	if !read {
+		return http.StatusOK, "noted: inside the read budget"
 	}
 	a.readEnvelopeLocked(caseID, "webhook")
 	return http.StatusOK, "read back"

@@ -21,6 +21,8 @@
           {{range $d.Args}}<tr><td>{{.K}}</td><td><b>{{.V}}</b></td></tr>{{end}}
           <tr><td>request hash</td><td><span class="hash" title="{{$d.Hash}}">{{short $d.Hash}}…</span>
             <div class="note">change one rupee and this hash changes; the dispatcher re-checks it before anything leaves</div></td></tr>
+          {{if eq $d.A.ReservedID "RSV-2"}}<tr><td>document</td><td><a href="/offers/{{$d.A.CaseID}}/document" target="_blank" rel="noopener">Read the rendered offer</a>
+            <div class="note">its SHA-256 is the document hash above; the signer's address is bound by its hash</div></td></tr>{{end}}
         </table>
       </div>
     </div>

@@ -73,6 +73,11 @@ func (s *Server) routes() {
 
 	m.HandleFunc("GET /onboarding/new", s.onboardingNewPage)
 	m.HandleFunc("POST /onboarding/start", s.onboardingStart)
+	m.HandleFunc("GET /offers/new", s.offerNewPage)
+	m.HandleFunc("POST /offers/start", s.offerStart)
+	m.HandleFunc("GET /offers/{id}/edit", s.offerEditPage)
+	m.HandleFunc("POST /offers/{id}/edit", s.offerEdit)
+	m.HandleFunc("GET /offers/{id}/document", s.offerDocument)
 	m.HandleFunc("GET /survey/{id}", s.surveyPage)
 	m.HandleFunc("POST /survey/{id}", s.surveySubmit)
 	m.HandleFunc("GET /search", s.searchPage)

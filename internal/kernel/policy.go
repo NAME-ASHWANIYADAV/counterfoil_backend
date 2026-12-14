@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"counterfoil/internal/core"
@@ -147,6 +148,7 @@ func (a *App) GateEffect(caseID, action string, args map[string]any) (*core.Mand
 	reqHash := core.MustHashCanon(Envelope(action, args))
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	var stale *core.Mandate
 	for _, m := range a.mandates {
 		if m.CaseID != caseID || m.ReservedID != def.ID {
 			continue
@@ -157,21 +159,55 @@ func (a *App) GateEffect(caseID, action string, args map[string]any) (*core.Mand
 		if time.Now().After(m.ExpiresAt) {
 			continue
 		}
-		if m.RequestHash != reqHash {
-			// A mandate exists but the outgoing bytes differ from what
-			// the approver saw: refuse loudly, never "approximately".
-			return nil, fmt.Errorf("REFUSED %s: request hash %s does not match mandate %s (approved %s)",
-				def.ID, core.Short(reqHash), m.ID, core.Short(m.RequestHash))
+		if m.RequestHash == reqHash {
+			cp := *m
+			return &cp, nil
 		}
-		cp := *m
-		return &cp, nil
+		stale = m
+	}
+	if stale != nil {
+		// A mandate exists but the outgoing bytes differ from what the
+		// approver saw: refuse loudly, never "approximately".
+		return nil, &RequestChangedError{fmt.Sprintf("REFUSED %s: request hash %s does not match mandate %s (approved %s)",
+			def.ID, core.Short(reqHash), stale.ID, core.Short(stale.RequestHash))}
 	}
 	return nil, fmt.Errorf("REFUSED %s (%s): no valid mandate for this exact request", def.ID, def.Title)
 }
 
+// RequestChangedError is the gate's refusal of a request that differs
+// from the one its mandate's approver decided.
+type RequestChangedError struct{ msg string }
+
+func (e *RequestChangedError) Error() string { return e.msg }
+
 // Envelope is the exact value a mandate's hash binds: the action and its
 // typed arguments, nothing else. The approver's page shows these fields;
 // the dispatcher recomputes this hash over the outgoing bytes.
+//
+// A private argument (the signer's personal address) is bound by its hash:
+// the approval request, which is receipted, never carries it, and the
+// mandate still covers it.
 func Envelope(action string, args map[string]any) map[string]any {
-	return map[string]any{"action": action, "args": args}
+	return map[string]any{"action": action, "args": boundArgs(args)}
+}
+
+// privateArgs are bound by hash in a request envelope.
+var privateArgs = []string{"signer_email"}
+
+func boundArgs(args map[string]any) map[string]any {
+	out, copied := args, false
+	for _, k := range privateArgs {
+		v, ok := args[k].(string)
+		if !ok {
+			continue
+		}
+		if !copied {
+			out, copied = make(map[string]any, len(args)), true
+			for kk, vv := range args {
+				out[kk] = vv
+			}
+		}
+		out[k] = "sha256:" + core.Hash([]byte(strings.ToLower(strings.TrimSpace(v))))
+	}
+	return out
 }

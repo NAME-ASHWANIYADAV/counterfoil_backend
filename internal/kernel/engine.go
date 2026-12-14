@@ -380,23 +380,7 @@ func (a *App) approvalRequest(c *core.Case, def StepDef, emp core.Employee) (map
 		}
 		return req, facts
 	case "RSV-2":
-		req := Envelope("offer.extend", map[string]any{
-			"candidate_name": emp.Name, "email": emp.Email,
-			"title": factStr(c, "offer_title"), "monthly_gross_inr": factFloat(c, "offer_gross_inr"),
-			"joining_date": factStr(c, "joining_date"), "manager_id": factStr(c, "manager_id"),
-		})
-		facts := []core.Fact{
-			{Label: "Candidate", Value: fmt.Sprintf("%s (%s)", emp.Name, emp.Email), Source: "offer record, entered by HR"},
-			{Label: "Role and compensation", Value: fmt.Sprintf("%s · ₹%.0f gross/month", factStr(c, "offer_title"), factFloat(c, "offer_gross_inr")), Source: "offer record"},
-			{Label: "Joining date", Value: FDisplay(factStr(c, "joining_date")), Source: "offer record"},
-			{Label: "Reports to", Value: a.employeeName(factStr(c, "manager_id")), Source: "org chart"},
-		}
-		if rec, ok := c.Facts["records"].(map[string]any); ok {
-			if sum := str(rec, "summary"); sum != "" {
-				facts = append(facts, core.Fact{Label: "Duplicate check", Value: sum, Source: "directory stand-in (read)"})
-			}
-		}
-		return req, facts
+		return a.offerApproval(c, def)
 	case "RSV-6":
 		ff, _ := asJSON[FFFacts](c.Facts["ff"])
 		req := Envelope("payroll.release", map[string]any{

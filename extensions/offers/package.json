@@ -1,0 +1,35 @@
+{
+ "format": "counterfoil.package/v1",
+ "name": "offers",
+ "version": "1.0.0",
+ "service_line": "Offer e-signature",
+ "description": "From an offer drafted by HR Ops to an envelope out for the candidate's signature: the offer is rendered from a versioned HTML template, HR Admin (a different person) approves it under RSV-2 with the mandate bound to the rendered document's hash, and the envelope is created through the esign binding only after a search by our reference finds none. A document changed after approval is refused and goes back to HR Admin. Ships inactive: a named HR administrator and a second person activate it after cfoil check passes.",
+ "steps": [
+  {
+   "id": "draft",
+   "n": 1,
+   "title": "Offer rendered by HR Ops from the versioned template",
+   "kind": "agent",
+   "impl": "offer_draft",
+   "auto": false
+  },
+  {
+   "id": "approve_send",
+   "n": 2,
+   "title": "HR Admin approves the rendered offer (RSV-2); the envelope is created under that mandate",
+   "kind": "approval",
+   "reserved": "RSV-2",
+   "approver_role": "hradmin",
+   "auto": false,
+   "depends_on": ["draft"],
+   "effect": {
+    "action": "esign.envelope.create",
+    "target": "esign",
+    "read_back": {"strategy": "attributed", "collection": "esign/envelopes"},
+    "required_evidence": "attributed",
+    "retry_safe": false,
+    "reversibility": "compensable"
+   }
+  }
+ ]
+}

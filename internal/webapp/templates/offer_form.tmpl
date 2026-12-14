@@ -1,0 +1,39 @@
+{{define "offer_form"}}{{template "head" .}}
+{{$d := .Data}}
+<div class="topbar"><h1>{{if $d.CaseID}}Edit offer {{$d.CaseID}}{{else}}Draft an offer{{end}}</h1>
+  <span class="crumb">HR Ops drafts; HR Admin, a different person, approves the rendered document under RSV-2</span></div>
+<main id="main">
+<div class="rcptwrap">
+  {{if not $d.Active}}
+  <div class="card" style="margin-bottom:16px"><div class="bd">
+    <b>The offers package is not active yet.</b>
+    <div class="note" style="margin-top:6px">Run its admission check and activate it with two named people in
+    <a href="/admin">Controls &amp; drills</a>. Submitting below is refused until then.</div>
+  </div></div>
+  {{end}}
+  <div class="card">
+    <div class="hd stub"><h2>Offer terms</h2><span class="note">typed and validated; a model never fills these</span></div>
+    <div class="tearline"></div>
+    <div class="bd">
+      <form method="post" action="{{if $d.CaseID}}/offers/{{$d.CaseID}}/edit{{else}}/offers/start{{end}}" class="stack" style="gap:12px;max-width:460px">
+        {{if not $d.CaseID}}<label class="f">Associate ID<input type="text" name="associate_id" required placeholder="as in the HRIS"></label>{{end}}
+        <label class="f">Full name<input type="text" name="name" required value="{{$d.D.Name}}"></label>
+        <label class="f">Candidate's personal email (the signer)<input type="email" name="email" required value="{{$d.D.PersonalEmail}}"></label>
+        <label class="f">Title<input type="text" name="title" required value="{{$d.D.Title}}"></label>
+        <label class="f">Reports to
+          <select name="manager_id" required>
+            {{range $d.Managers}}<option value="{{.ID}}" {{if eq .ID $d.D.ManagerID}}selected{{end}}>{{.Name}} — {{.Title}}</option>{{end}}
+          </select></label>
+        <label class="f">Location<input type="text" name="location" value="{{$d.D.Location}}"></label>
+        <label class="f">Monthly gross (INR)<input type="text" name="monthly_gross" required value="{{if $d.D.MonthlyGross}}{{printf "%.0f" $d.D.MonthlyGross}}{{end}}"></label>
+        <label class="f">Joining date<input type="date" name="joining_date" required value="{{$d.D.JoiningDate}}"></label>
+        <label class="f">Template version (empty: current)<input type="text" name="template_version" value="{{$d.D.TemplateVersion}}"></label>
+        <div><button class="btn">{{if $d.CaseID}}Re-render the offer{{else}}Render the offer{{end}}</button></div>
+        <span class="note">The rendered document's SHA-256 is what HR Admin approves. A document changed after
+        approval is refused at dispatch and goes back to HR Admin.</span>
+      </form>
+    </div>
+  </div>
+</div>
+</main>
+{{template "foot" .}}{{end}}

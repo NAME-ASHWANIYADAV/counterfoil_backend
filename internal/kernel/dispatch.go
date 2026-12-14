@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -74,6 +75,14 @@ func (a *App) runEffect(c *core.Case, def StepDef) {
 			Data: map[string]any{"action": e.Action, "reason": gateErr.Error(),
 				"request_hash": core.MustHashCanon(req)},
 		})
+		var changed *RequestChangedError
+		if errors.As(gateErr, &changed) && def.Kind == core.StepApproval && def.Reserved == "RSV-2" {
+			// B1: the offer changed after HR Admin saw it. Nothing is
+			// sent; the current document goes back to HR Admin.
+			cc, _ := a.Case(c.ID)
+			a.createApproval(cc, def)
+			return
+		}
 		a.openInDoubt(c.ID, def.ID, "", "hrops",
 			fmt.Sprintf("dispatch refused: %s", gateErr.Error()), nil)
 		return
@@ -292,6 +301,8 @@ func (a *App) effectArgs(c *core.Case, def StepDef) map[string]any {
 		args["type"] = "full_and_final"
 	case "canary.create":
 		args["probe"] = factStr(c, "canary_probe")
+	case "esign.envelope.create":
+		a.esignArgs(c, args)
 	}
 	return args
 }

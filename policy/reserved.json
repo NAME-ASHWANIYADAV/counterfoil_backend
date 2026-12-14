@@ -8,7 +8,7 @@
     },
     {
       "id": "RSV-2",
-      "action": "offer.extend",
+      "action": "esign.envelope.create",
       "title": "Extend, modify or withdraw an offer; any hire or no-hire decision",
       "approver_role": "hradmin"
     },

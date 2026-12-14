@@ -863,7 +863,12 @@ func recipientRefusal(al *Allowlist, action string, args map[string]any) (string
 		}
 		return fmt.Sprintf("the chat channel (sha256 %s) is not on the recipient allowlist in force: nothing is sent", core.Short(h)), h
 	}
-	addr := strings.ToLower(to)
+	// One plain address only: a list, a display name or a stray
+	// character could send the mail somewhere its last domain hides.
+	addr, err := strictEmail(to)
+	if err != nil {
+		return fmt.Sprintf("the recipient (sha256 %s) is not one plain email address: nothing is sent", core.Short(h)), h
+	}
 	for _, m := range al.Mailboxes {
 		if strings.ToLower(strings.TrimSpace(m)) == addr {
 			return "", h
@@ -889,7 +894,7 @@ func parseAllowlist(_ *App, b []byte) (any, error) {
 		return nil, fmt.Errorf("allowlist: format must be counterfoil.allowlist/v1")
 	}
 	for _, m := range l.Mailboxes {
-		if at := strings.IndexByte(m, '@'); at < 1 || at == len(m)-1 {
+		if _, err := strictEmail(m); err != nil {
 			return nil, fmt.Errorf("allowlist: %q is not a mailbox", m)
 		}
 	}

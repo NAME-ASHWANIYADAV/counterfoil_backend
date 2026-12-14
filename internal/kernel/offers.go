@@ -57,8 +57,8 @@ func (a *App) cleanDraft(d OfferDraft) (OfferDraft, error) {
 	if d.Name == "" || d.Title == "" {
 		return d, fmt.Errorf("name and title are required")
 	}
-	if !strings.Contains(d.PersonalEmail, "@") {
-		return d, fmt.Errorf("the candidate's email does not look like an address")
+	if _, err := strictEmail(d.PersonalEmail); err != nil {
+		return d, fmt.Errorf("the candidate's email is %v", err)
 	}
 	if d.MonthlyGross <= 0 {
 		return d, fmt.Errorf("monthly gross must be a positive amount")

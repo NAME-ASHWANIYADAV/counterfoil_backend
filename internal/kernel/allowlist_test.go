@@ -92,3 +92,81 @@ func TestAllowlistCoversEverySend(t *testing.T) {
 		t.Error("with no allowlist in force a mail went out")
 	}
 }
+
+// bypassForms are recipient strings whose last '@' names an allowlisted
+// domain while the mail could go elsewhere, or that are not one plain
+// address at all.
+var bypassForms = []string{
+	"x@evil.com, y@tbo.example",
+	"x@evil.com;y@tbo.example",
+	"evil@x.com <a@tbo.example>",
+	"Name <a@tbo.example>",
+	"<a@tbo.example>",
+	"\"a b\"@tbo.example",
+	"a b@tbo.example",
+	"a@tbo.example\r\nBcc: z@evil.com",
+	"a@tbo.example\x00",
+	"a\t@tbo.example",
+	"a@b@tbo.example",
+	"@tbo.example",
+	"a@",
+	"tbo.example",
+	"a@tbo.example (comment)",
+}
+
+// O2: only one plain address passes; every bypass form is refused, even
+// when its last domain is on the allowlist.
+func TestAllowlistRefusesBypassForms(t *testing.T) {
+	al := &Allowlist{Mailboxes: []string{"a@tbo.example"}, Domains: []string{"tbo.example"}}
+	for _, s := range bypassForms {
+		if _, err := strictEmail(s); err == nil {
+			t.Errorf("strictEmail(%q) accepted", s)
+		}
+		if why, _ := recipientRefusal(al, "mail.send", map[string]any{"email": s}); why == "" {
+			t.Errorf("mail to %q went out", s)
+		}
+		if why, _ := recipientRefusal(al, "esign.envelope.create", map[string]any{"signer_email": s}); why == "" {
+			t.Errorf("envelope to %q went out", s)
+		}
+	}
+	for _, s := range []string{"a@tbo.example", "A.B+c@TBO.example"} {
+		if _, err := strictEmail(s); err != nil {
+			t.Errorf("strictEmail(%q): %v", s, err)
+		}
+		if why, _ := recipientRefusal(al, "mail.send", map[string]any{"email": s}); why != "" {
+			t.Errorf("mail to %q refused: %s", s, why)
+		}
+	}
+	if _, err := parseAllowlist(nil, []byte(`{"format": "counterfoil.allowlist/v1", "mailboxes": ["x@evil.com, a@tbo.example"]}`)); err == nil {
+		t.Error("an allowlist mailbox that is not one plain address was accepted")
+	}
+}
+
+// Every place an address is first accepted refuses the bypass forms: an
+// offer's signer, an onboarding entry and a joiner's personal address (a
+// corrected signer address goes through the same check).
+func TestAddressesAcceptedStrictly(t *testing.T) {
+	a, _ := newTestApp(t)
+	if err := a.Activate("onboarding", "meera", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range bypassForms {
+		if _, err := a.cleanDraft(OfferDraft{AssociateID: "79001", Name: "Kiran", Title: "Engineer", PersonalEmail: s}); err == nil {
+			t.Errorf("offer draft accepted %q", s)
+		}
+		if _, err := a.StartOnboarding("dev", OfferInput{Name: "Kiran", Email: s, Title: "Engineer", MonthlyGross: 1}); err == nil {
+			t.Errorf("onboarding accepted %q", s)
+		}
+		if err := a.OpenJoinerCase(JoinerInput{CaseID: "JOIN-X", EmployeeID: "79001", Name: "Kiran", PersonalEmail: s,
+			ManagerID: "EMP-0870", Location: "Gurugram", DOJ: "2026-12-24", MonthlyGross: 1, Band: "B3",
+			L1Unit: "Technology", ContractType: "Employee", Source: "test"}); err == nil {
+			t.Errorf("joiner accepted personal address %q", s)
+		}
+	}
+	// The control: a plain address passes the same entry points.
+	if err := a.OpenJoinerCase(JoinerInput{CaseID: "JOIN-OK", EmployeeID: "79001", Name: "Kiran", PersonalEmail: "kiran@mail.example",
+		ManagerID: "EMP-0870", Location: "Gurugram", DOJ: "2026-12-24", MonthlyGross: 1, Band: "B3",
+		L1Unit: "Technology", ContractType: "Employee", Source: "test"}); err != nil {
+		t.Fatalf("joiner with a plain address: %v", err)
+	}
+}

@@ -48,8 +48,8 @@ func (a *App) StartOnboarding(byUserID string, in OfferInput) (string, error) {
 	if in.Name == "" || in.Email == "" || in.Title == "" {
 		return "", fmt.Errorf("name, email and title are required")
 	}
-	if !strings.Contains(in.Email, "@") {
-		return "", fmt.Errorf("email does not look like an address")
+	if _, err := strictEmail(in.Email); err != nil {
+		return "", fmt.Errorf("email is %v", err)
 	}
 	if in.MonthlyGross <= 0 {
 		return "", fmt.Errorf("monthly gross must be a positive amount")
@@ -136,6 +136,9 @@ func (a *App) OpenJoinerCase(in JoinerInput) error {
 	}
 	in.PersonalEmail = strings.ToLower(strings.TrimSpace(in.PersonalEmail))
 	if in.PersonalEmail != "" {
+		if _, err := strictEmail(in.PersonalEmail); err != nil {
+			return fmt.Errorf("%w: the personal address is %v", ErrJoinerRefused, err)
+		}
 		if owner := a.contactOwner(in.PersonalEmail); owner != "" && owner != in.EmployeeID {
 			return fmt.Errorf("%w: possible duplicate record: the personal address is already on file for %s", ErrJoinerRefused, owner)
 		}

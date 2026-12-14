@@ -80,6 +80,9 @@ func parseJoinerRules(b []byte, path string) (*JoinerRules, error) {
 	if jr.AdminSheet.Notify == "" {
 		jr.AdminSheet.Notify = "admin.desk@" + jr.UPNDomain
 	}
+	if _, err := strictEmail(jr.AdminSheet.Notify); err != nil {
+		return nil, fmt.Errorf("joiners: admin_sheet.notify is %v", err)
+	}
 	return &jr, nil
 }
 

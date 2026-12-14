@@ -348,8 +348,8 @@ func (a *App) CorrectOfferAddress(caseID, byUserID, email string) error {
 		return fmt.Errorf("REFUSED: the email for %s has not bounced; an address is corrected only after a bounce", caseID)
 	}
 	email = strings.ToLower(strings.TrimSpace(email))
-	if !strings.Contains(email, "@") {
-		return fmt.Errorf("the address does not look like an address")
+	if _, err := strictEmail(email); err != nil {
+		return fmt.Errorf("the address is %v", err)
 	}
 	if email == a.offerEmail(caseID) {
 		return fmt.Errorf("nothing changed: that is the address on file")

@@ -419,7 +419,15 @@ func (s *Server) readinessPage(w http.ResponseWriter, r *http.Request) {
 		v.B = kernel.Readiness{Today: b.Today}
 		for _, row := range b.Rows {
 			if e, ok := s.app.Employee(row.EmployeeID); ok && canSeeEmployee(u, e) {
-				v.B.Rows = append(v.B.Rows, row)
+				// §6 manager fields: name, DOJ, role, case status. Not
+				// Admin's note, the location, unit, seat or card.
+				steps := make([]kernel.ReadinessStep, len(row.Steps))
+				for i, st := range row.Steps {
+					steps[i] = kernel.ReadinessStep{ID: st.ID, Title: st.Title, Status: st.Status}
+				}
+				v.B.Rows = append(v.B.Rows, kernel.ReadinessRow{CaseID: row.CaseID, EmployeeID: row.EmployeeID,
+					Name: row.Name, DOJ: row.DOJ, Status: row.Status, Late: row.Late, Urgent: row.Urgent,
+					Withdrawn: row.Withdrawn, Steps: steps, Red: row.Red})
 			}
 		}
 	default:

@@ -111,6 +111,13 @@ func TestReadinessBoardRoles(t *testing.T) {
 	if mg.Code != 200 || !strings.Contains(mg.Body.String(), "Kiran Bose") {
 		t.Fatalf("manager of the joiner: %d", mg.Code)
 	}
+	// §6: a manager sees Name, DOJ, role and case status, not Admin's note,
+	// the location or the seat and card.
+	for _, bad := range []string{"no seat free", "Gurugram", "kiran.79001@mail.example", "98765"} {
+		if strings.Contains(mg.Body.String(), bad) {
+			t.Fatalf("manager board shows %q", bad)
+		}
+	}
 	for _, u := range []string{"riya", "kavita"} {
 		if rec := get(s, signIn(t, s, u), "/readiness"); rec.Code != http.StatusForbidden {
 			t.Fatalf("%s: %d, want 403", u, rec.Code)

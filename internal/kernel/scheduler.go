@@ -169,5 +169,7 @@ func (a *App) onTimer(t Timer) {
 	switch t.Kind {
 	case "step":
 		a.Evaluate(t.CaseID)
+	case "escalation.reminder", "escalation.head", "escalation.board":
+		a.escalate(t)
 	}
 }

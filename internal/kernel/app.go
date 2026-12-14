@@ -83,6 +83,8 @@ type App struct {
 	calendar *Calendar         // working days (rules/calendar.json)
 	timers   map[string]*Timer // rebuilt from timer receipts on replay
 	timerMu  sync.Mutex        // serialises firing
+	esc      *EscalationRules  // ladder timings (rules/escalation.json)
+	acked    map[string]bool   // task ids acknowledged by their owner
 
 	hrisSeen   map[string]bool // event keys already receipted (rebuilt on replay)
 	hrisHeld   []intake.Event  // held by the circuit breaker (memory; guarded by mu)
@@ -148,6 +150,7 @@ func New(cfg Config) (*App, error) {
 		obligations: map[string]*core.Obligation{}, canary: map[string]map[string]any{},
 		counters: map[string]int{}, chatLog: map[string][]ChatMsg{},
 		hrisSeen: map[string]bool{}, timers: map[string]*Timer{},
+		acked: map[string]bool{},
 	}
 	a.router = NewRouter(a)
 
@@ -220,6 +223,11 @@ func (a *App) loadStatics() error {
 		return fmt.Errorf("calendar: %w", err)
 	}
 	a.calendar = cal
+	esc, err := LoadEscalation(a.rulesFile("escalation.json"))
+	if err != nil {
+		return fmt.Errorf("escalation: %w", err)
+	}
+	a.esc = esc
 	dirs, err := os.ReadDir(a.cfg.ExtDir)
 	if err != nil {
 		return fmt.Errorf("extensions: %w", err)
@@ -428,6 +436,8 @@ func (a *App) apply(r core.Receipt) {
 			a.tasks[cp.ID] = &cp
 			a.noteID("task", cp.ID)
 		}
+	case "task.acknowledged":
+		a.acked[str(d, "task_id")] = true
 	case "task.done":
 		if t := a.tasks[str(d, "task_id")]; t != nil {
 			t.Open = false

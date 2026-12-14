@@ -38,6 +38,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /approvals/{id}/decide", s.approvalDecide)
 	m.HandleFunc("POST /tasks/{id}/done", s.taskDone)
 	m.HandleFunc("POST /tasks/{id}/skip", s.taskSkip)
+	m.HandleFunc("POST /tasks/{id}/ack", s.taskAck)
 
 	m.HandleFunc("GET /cases", s.casesPage)
 	m.HandleFunc("GET /cases/{id}", s.casePage)
@@ -527,6 +528,18 @@ func (s *Server) taskDone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.app.CompleteTask(r.PathValue("id"), u.ID, r.FormValue("note")); err != nil {
+		s.setFlash(r, err.Error())
+	}
+	http.Redirect(w, r, safeBack(r.FormValue("back")), http.StatusSeeOther)
+}
+
+// taskAck is the one-click acknowledgement an escalation reminder carries.
+func (s *Server) taskAck(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if err := s.app.AcknowledgeTask(r.PathValue("id"), u.ID); err != nil {
 		s.setFlash(r, err.Error())
 	}
 	http.Redirect(w, r, safeBack(r.FormValue("back")), http.StatusSeeOther)

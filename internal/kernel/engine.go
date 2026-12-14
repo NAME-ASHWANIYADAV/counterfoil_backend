@@ -459,6 +459,9 @@ func (a *App) createTask(c *core.Case, def StepDef) {
 		CaseID: c.ID, StepID: def.ID, Action: "task.created", ActorType: "agent",
 		ActorID: "engine", Data: map[string]any{"task": t},
 	})
+	if def.Escalate {
+		a.startEscalation(t)
+	}
 	a.setStep(c.ID, def.ID, core.StepWaiting, "", false, "", "waiting: "+def.Title)
 }
 
@@ -471,12 +474,8 @@ func (a *App) CompleteTask(taskID, userID string, note string) error {
 	}
 	tt := *t
 	a.mu.Unlock()
-	u, _ := a.User(userID)
-	if tt.UserID != "" && tt.UserID != userID {
-		return fmt.Errorf("this task belongs to %s", a.userName(tt.UserID))
-	}
-	if tt.UserID == "" && u.Role != tt.Role {
-		return fmt.Errorf("this task belongs to the %s role", tt.Role)
+	if err := a.mayActOnTask(tt, userID); err != nil {
+		return err
 	}
 	if err := a.emit(core.Receipt{
 		CaseID: tt.CaseID, StepID: tt.StepID, Action: "task.done", ActorType: "human",
@@ -484,6 +483,7 @@ func (a *App) CompleteTask(taskID, userID string, note string) error {
 	}); err != nil {
 		return err
 	}
+	a.stopEscalation(tt.ID, "task done")
 	a.markStepDone(tt.CaseID, a.mustStepDef(tt.CaseID, tt.StepID), userID, true, "", "")
 	return nil
 }
@@ -500,12 +500,8 @@ func (a *App) SkipTask(taskID, userID string) error {
 	}
 	tt := *t
 	a.mu.Unlock()
-	u, _ := a.User(userID)
-	if tt.UserID != "" && tt.UserID != userID {
-		return fmt.Errorf("this task belongs to %s", a.userName(tt.UserID))
-	}
-	if tt.UserID == "" && u.Role != tt.Role {
-		return fmt.Errorf("this task belongs to the %s role", tt.Role)
+	if err := a.mayActOnTask(tt, userID); err != nil {
+		return err
 	}
 	def := a.mustStepDef(tt.CaseID, tt.StepID)
 	if !def.Optional {
@@ -517,6 +513,7 @@ func (a *App) SkipTask(taskID, userID string) error {
 	}); err != nil {
 		return err
 	}
+	a.stopEscalation(tt.ID, "task declined")
 	a.setStep(tt.CaseID, tt.StepID, core.StepSkipped, userID, true, "", "declined")
 	a.Evaluate(tt.CaseID)
 	return nil

@@ -1,0 +1,8 @@
+{
+  "format": "counterfoil.escalation/v1",
+  "note": "Counted in working days on rules/calendar.json from the day a task is assigned (T). Escalation only notifies and flags; nothing is ever approved by silence.",
+  "reminder_after": 1,
+  "head_after": 2,
+  "board_after": 3,
+  "head_fallback_role": "hradmin"
+}

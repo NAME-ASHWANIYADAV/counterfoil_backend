@@ -1,0 +1,57 @@
+// Package adapters defines the vendor-neutral boundary between the kernel and
+// the outside systems it acts on. An adapter does the work; its JSON contract
+// declares what it may send and how its effects are confirmed.
+package adapters
+
+import (
+	"context"
+	"time"
+
+	"counterfoil/internal/core"
+)
+
+// Verdict states: what a read-back concluded about an effect.
+const (
+	StateApplied    = "applied"
+	StateNotApplied = "not_applied"
+	StateUnknown    = "unknown"
+)
+
+// Adapter is one connection to an outside system.
+type Adapter interface {
+	Name() string
+	Contract() Contract
+	// Find looks for an existing record matching the intent's identity.
+	Find(ctx context.Context, in core.Intent) (Record, bool, error)
+	// Send performs the write once per call; it does not decide whether to retry.
+	Send(ctx context.Context, in core.Intent) (Reply, error)
+	// ReadBack checks the target to learn whether the send took effect.
+	ReadBack(ctx context.Context, in core.Intent, r Reply) (Verdict, error)
+	Health(ctx context.Context) Health
+}
+
+// Record is a record read from the target system.
+type Record map[string]any
+
+// Reply is what the target said in answer to a send.
+type Reply struct {
+	Status int            `json:"status"`
+	ID     string         `json:"id,omitempty"`
+	Body   map[string]any `json:"body,omitempty"`
+}
+
+// Verdict is the outcome of a read-back. Evidence uses the core.Ev* levels.
+type Verdict struct {
+	State       string `json:"state"`
+	Evidence    string `json:"evidence"`
+	ExternalRef string `json:"external_ref,omitempty"`
+	Note        string `json:"note,omitempty"`
+}
+
+// Health is a point-in-time report on an adapter's connection.
+type Health struct {
+	OK        bool      `json:"ok"`
+	Mode      string    `json:"mode"`
+	Detail    string    `json:"detail,omitempty"`
+	CheckedAt time.Time `json:"checked_at"`
+}

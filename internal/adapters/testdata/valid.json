@@ -1,0 +1,20 @@
+{
+  "format": "counterfoil.adapter/v1",
+  "adapter": "zoho-desk",
+  "system": "Zoho Desk",
+  "mode": "real",
+  "auth": "oauth2_refresh_token",
+  "env": ["ZOHO_CLIENT_ID", "ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN"],
+  "read_fields": ["id", "ticketNumber", "subject", "status"],
+  "actions": {
+    "itsm.ticket.create": {
+      "identity_fields": ["subject", "email"],
+      "write_fields": ["subject", "description", "email", "priority"],
+      "idempotency": "search_before_create",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 5,
+      "params": {"department": "IT"}
+    }
+  }
+}

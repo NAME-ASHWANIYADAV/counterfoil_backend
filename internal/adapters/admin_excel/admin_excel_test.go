@@ -34,19 +34,21 @@ const (
 // on "Sheet1" (header in row 1). Admin may sort it at any moment.
 type fakeWorkbook struct {
 	*httptest.Server
-	mu        sync.Mutex
-	tok       *oauthtest.Server
-	rows      [][]any // in sheet order
-	sessions  int
-	session   string
-	expire    bool // the next sessionful request: invalidSessionReCreatable
-	locked    int  // requests answered 409 accessConflict
-	gone      bool // the file was moved
-	patches   int
-	adds      int
-	afterList func() // runs after a rows list (Admin sorting meanwhile)
-	deletes   int
-	written   [][]any // the values as sent, before Excel reads them
+	mu         sync.Mutex
+	tok        *oauthtest.Server
+	rows       [][]any // in sheet order
+	sessions   int
+	session    string
+	expire     bool // the next sessionful request: invalidSessionReCreatable
+	locked     int  // requests answered 409 accessConflict
+	gone       bool // the file was moved
+	patches    int
+	adds       int
+	afterList  func() // runs after a rows list (Admin sorting meanwhile)
+	deletes    int
+	written    [][]any // the values as sent, before Excel reads them
+	addThen5xx int     // row adds that land and then answer this status (no inner code)
+	pageSize   int     // rows per list page (0: every row on one page)
 }
 
 // excelStore is what Excel does with written values: a string starting
@@ -151,10 +153,19 @@ func newFake(t *testing.T) *fakeWorkbook {
 			answer(200, map[string]any{"address": "Sheet1!A1:Q1", "values": []any{header}})
 		case r.Method == "GET" && p == wb+"/tables/Requests/rows":
 			var out []any
+			skip := 0
+			fmt.Sscan(r.URL.Query().Get("$skip"), &skip)
 			for i, row := range f.rows {
+				if i < skip || (f.pageSize > 0 && i >= skip+f.pageSize) {
+					continue
+				}
 				out = append(out, map[string]any{"index": i, "values": []any{row}})
 			}
-			answer(200, map[string]any{"value": out})
+			body := map[string]any{"value": out}
+			if f.pageSize > 0 && skip+f.pageSize < len(f.rows) {
+				body["@odata.nextLink"] = fmt.Sprintf("http://%s%s/tables/Requests/rows?$skip=%d", r.Host, strings.ReplaceAll(wb, "!", "%21"), skip+f.pageSize)
+			}
+			answer(200, body)
 		case r.Method == "POST" && p == wb+"/tables/Requests/rows":
 			var b struct{ Values [][]any }
 			_ = json.NewDecoder(r.Body).Decode(&b)
@@ -165,6 +176,11 @@ func newFake(t *testing.T) *fakeWorkbook {
 			f.adds++
 			f.written = append(f.written, b.Values[0])
 			f.rows = append(f.rows, excelStore(b.Values[0]))
+			if f.addThen5xx != 0 {
+				answer(f.addThen5xx, map[string]any{"error": map[string]any{"code": "badGateway", "message": "fake"}})
+				f.addThen5xx = 0
+				return
+			}
 			answer(201, map[string]any{"index": len(f.rows) - 1, "values": b.Values})
 		case r.Method == "GET" && itemAtRe.MatchString(p):
 			var i int
@@ -558,5 +574,26 @@ func TestSplitAddress(t *testing.T) {
 	s, c, err := splitAddress("'Seat ''Requests'''!A5:Q5")
 	if err != nil || s != "Seat 'Requests'" || c != "A5:Q5" {
 		t.Fatalf("%q %q %v", s, c, err)
+	}
+}
+
+// A row add that lands and then answers 502 or 503 (no inner code) may
+// have been applied: the session is recreated, but the add is never sent
+// again in place; the caller finds before any new send.
+func TestRowAddAnswering5xxIsNotResent(t *testing.T) {
+	for _, st := range []int{502, 503} {
+		f := newFake(t)
+		ad := newAdapter(t, f)
+		in := issue("59729")
+		f.addThen5xx = st
+		if _, err := ad.Send(ctx, in); err == nil {
+			t.Fatalf("%d: the send reported success", st)
+		}
+		if f.adds != 1 {
+			t.Fatalf("%d: adds = %d; a row add was sent again without a find", st, f.adds)
+		}
+		if _, found, err := ad.Find(ctx, in); err != nil || !found {
+			t.Fatalf("%d: find after: %v %v", st, found, err)
+		}
 	}
 }

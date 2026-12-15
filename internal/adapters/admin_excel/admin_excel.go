@@ -309,9 +309,18 @@ func (a *Adapter) call(ctx context.Context, method, path string, body any) (int,
 		}
 		ge := parseErr(st, h, out)
 		switch {
-		case ge.is("invalidSessionReCreatable") || (sess != "" && (st == 502 || st == 503) && ge.inner == ""):
+		case ge.is("invalidSessionReCreatable"):
+			// The session did not exist: the request was not run.
 			a.dropSession()
 			if try == 0 {
+				continue
+			}
+		case sess != "" && (st == 502 || st == 503) && ge.inner == "":
+			// Microsoft: recreate the session. The request itself may have
+			// run, so a row add (not idempotent) is never sent again here:
+			// the caller finds before any new send.
+			a.dropSession()
+			if try == 0 && method != "POST" && ge.retryAfter <= 0 {
 				continue
 			}
 		case strings.HasPrefix(ge.inner, "invalidSession"):

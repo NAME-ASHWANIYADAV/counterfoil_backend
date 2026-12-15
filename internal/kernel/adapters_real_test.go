@@ -1,12 +1,17 @@
 package kernel
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"counterfoil/internal/adapters"
+	"counterfoil/internal/core"
 )
 
 // realEnv sets every variable the real contracts name, with test values.
@@ -72,5 +77,36 @@ func TestSwitchedBindingsNeedTheirEnvironment(t *testing.T) {
 	_, _, err := buildRegistry(Config{IntegrationsDir: switchedDir(t)}, nil)
 	if err == nil || !strings.Contains(err.Error(), "CFOIL_REF_HMAC_KEY") || strings.Contains(err.Error(), "test-cfoil_zoho_client_secret") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A refresh token the server rotates is kept under the data directory
+// (tokens/zoho.json), never beside the code, and never the seed itself.
+func TestRotatedRefreshTokenKeptUnderDataDir(t *testing.T) {
+	realEnv(t)
+	tokSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "expires_in": 3600, "refresh_token": "rotated-zoho-rt"})
+	}))
+	defer tokSrv.Close()
+	desk := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	defer desk.Close()
+	t.Setenv("CFOIL_ZOHO_ACCOUNTS_URL", tokSrv.URL)
+	t.Setenv("CFOIL_ZOHO_DESK_URL", desk.URL)
+	data := t.TempDir()
+	reg, _, err := buildRegistry(Config{IntegrationsDir: switchedDir(t), DataDir: data}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ad, _, err := reg.Resolve("itsm.ticket.create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = ad.Find(context.Background(), core.Intent{Key: "k", Action: "itsm.ticket.create", Args: map[string]any{"employee_id": "1"}})
+	b, err := os.ReadFile(filepath.Join(data, "tokens", "zoho.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "rotated-zoho-rt") || strings.Contains(string(b), "test-cfoil_zoho_refresh_token") {
+		t.Fatalf("tokens/zoho.json = %s", b)
 	}
 }

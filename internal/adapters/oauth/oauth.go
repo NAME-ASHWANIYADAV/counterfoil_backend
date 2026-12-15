@@ -31,7 +31,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -113,6 +116,9 @@ type Manager struct {
 	revoked error // the refusal that revoked the grant
 	lastErr string
 	lastOK  time.Time
+	store   string // where a rotated refresh token is kept ("" = memory only)
+	seed    string // SHA-256 of the refresh token the manager was started with
+	saveErr string
 }
 
 func newManager(grant, tokenURL string, hc *http.Client) *Manager {
@@ -130,7 +136,8 @@ func ClientCredentials(tokenURL, clientID, secret, scope string, hc *http.Client
 }
 
 // RefreshToken is the refresh token grant. A rotated refresh token in the
-// answer replaces the one held (in memory only).
+// answer replaces the one held, in memory, and in the local file PersistTo
+// names. An empty secret is a public client's: none is sent.
 func RefreshToken(tokenURL, clientID, secret, refresh, scope string, hc *http.Client) *Manager {
 	m := newManager("refresh_token", tokenURL, hc)
 	m.clientID, m.secret, m.refresh, m.scope = clientID, secret, refresh, scope
@@ -142,6 +149,84 @@ func JWTBearer(tokenURL string, c JWTClaims, key *rsa.PrivateKey, hc *http.Clien
 	m := newManager("jwt_bearer", tokenURL, hc)
 	m.claims, m.key = c, key
 	return m
+}
+
+// storedRefresh is the local file a rotated refresh token is kept in.
+type storedRefresh struct {
+	Seed         string `json:"seed_sha256"`
+	RefreshToken string `json:"refresh_token"`
+	Saved        string `json:"saved"`
+}
+
+func seedHash(rt string) string {
+	sum := sha256.Sum256([]byte(rt))
+	return fmt.Sprintf("%x", sum)
+}
+
+// PersistTo keeps the refresh token the server rotates in the file at
+// path (mode 0600, written through a temporary file and a rename), and
+// loads a token saved there earlier: a restart does not lose a rotated
+// token. The saved token is used only when it was rotated from the token
+// this manager was started with; a new sign-in (a new value in the
+// environment) wins. The token is never logged; an error names the path
+// only.
+func (m *Manager) PersistTo(path string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.grant != "refresh_token" {
+		return errors.New("oauth: only a refresh token grant has a token to keep")
+	}
+	m.store = path
+	m.seed = seedHash(m.refresh)
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("oauth: read the saved refresh token at %s: %v", path, errors.Unwrap(err))
+	}
+	var sr storedRefresh
+	if json.Unmarshal(b, &sr) != nil {
+		return fmt.Errorf("oauth: the saved refresh token at %s is not readable; it is ignored", path)
+	}
+	if sr.Seed == m.seed && sr.RefreshToken != "" {
+		m.refresh = sr.RefreshToken
+	}
+	return nil
+}
+
+// saveLocked writes the current refresh token to the store, if any.
+func (m *Manager) saveLocked() {
+	if m.store == "" {
+		return
+	}
+	err := func() error {
+		if err := os.MkdirAll(filepath.Dir(m.store), 0o700); err != nil {
+			return err
+		}
+		b, _ := json.Marshal(storedRefresh{Seed: m.seed, RefreshToken: m.refresh, Saved: m.now().UTC().Format(time.RFC3339)})
+		tmp, err := os.CreateTemp(filepath.Dir(m.store), ".refresh-*")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(tmp.Name())
+		if err := tmp.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
+			tmp.Close()
+			return err
+		}
+		if _, err := tmp.Write(b); err != nil {
+			tmp.Close()
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			return err
+		}
+		return os.Rename(tmp.Name(), m.store)
+	}()
+	m.saveErr = ""
+	if err != nil {
+		m.saveErr = "cannot write " + m.store
+	}
 }
 
 // ParseRSAPrivateKey reads a PEM RSA private key (PKCS #1 or PKCS #8).
@@ -210,6 +295,8 @@ func (m *Manager) Health() (bool, string) {
 	switch {
 	case m.revoked != nil:
 		return false, m.revoked.Error()
+	case m.saveErr != "":
+		return false, "the rotated refresh token could not be saved locally (a restart would lose it): " + m.saveErr
 	case m.lastErr != "":
 		return false, "last token request failed: " + m.lastErr
 	case m.lastOK.IsZero():
@@ -229,7 +316,9 @@ func (m *Manager) fetchLocked(ctx context.Context) (string, error) {
 	case "refresh_token":
 		form.Set("grant_type", "refresh_token")
 		form.Set("client_id", m.clientID)
-		form.Set("client_secret", m.secret)
+		if m.secret != "" { // a public client (device code sign-in) has none
+			form.Set("client_secret", m.secret)
+		}
 		form.Set("refresh_token", m.refresh)
 		if m.scope != "" {
 			form.Set("scope", m.scope)
@@ -283,6 +372,7 @@ func (m *Manager) fetchLocked(ctx context.Context) (string, error) {
 	}
 	if body.RefreshToken != "" && m.grant == "refresh_token" {
 		m.refresh = body.RefreshToken
+		m.saveLocked()
 	}
 	m.token = body.AccessToken
 	m.expires = m.now().Add(time.Duration(secs) * time.Second)

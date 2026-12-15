@@ -77,7 +77,7 @@ func buildRegistry(cfg Config, allowed func(string) bool) (*adapters.Registry, m
 			ad = darwinbox.New(cfg.HRISURL, cfg.HRISKey, c, &http.Client{Timeout: cfg.DispatchTimeout})
 		case "zoho_desk", "entra", "outlook":
 			// Real systems: credentials from the environment only.
-			if ad, err = realAdapter(c, allowed); err != nil {
+			if ad, err = realAdapter(cfg, c, allowed); err != nil {
 				return nil, nil, fmt.Errorf("contract %s: %w", p, err)
 			}
 		default:
@@ -160,9 +160,19 @@ func needEnv(names ...string) (map[string]string, error) {
 	return out, nil
 }
 
+// persistRefresh keeps a refresh token the server rotates under the data
+// directory (tokens/<name>.json, mode 0600), so a restart does not lose it.
+// With no data directory (`cfoil check`) the token is kept in memory only.
+func persistRefresh(cfg Config, m *oauth.Manager, name string) error {
+	if cfg.DataDir == "" {
+		return nil
+	}
+	return m.PersistTo(filepath.Join(cfg.DataDir, "tokens", name+".json"))
+}
+
 // realAdapter builds a real adapter from its contract and the
 // environment. Secrets are read here and held only by the token manager.
-func realAdapter(c adapters.Contract, allowed func(string) bool) (adapters.Adapter, error) {
+func realAdapter(cfg Config, c adapters.Contract, allowed func(string) bool) (adapters.Adapter, error) {
 	hc := &http.Client{Timeout: 10 * time.Second}
 	graph := envOr("CFOIL_GRAPH_URL", "https://graph.microsoft.com/v1.0")
 	msToken := func() (*oauth.Manager, error) {
@@ -182,6 +192,9 @@ func realAdapter(c adapters.Contract, allowed func(string) bool) (adapters.Adapt
 		}
 		tok := oauth.RefreshToken(envOr("CFOIL_ZOHO_ACCOUNTS_URL", "https://accounts.zoho.in")+"/oauth/v2/token",
 			e["CFOIL_ZOHO_CLIENT_ID"], e["CFOIL_ZOHO_CLIENT_SECRET"], e["CFOIL_ZOHO_REFRESH_TOKEN"], "", hc)
+		if err := persistRefresh(cfg, tok, "zoho"); err != nil {
+			return nil, err
+		}
 		return zoho_desk.New(zoho_desk.Config{
 			Base: envOr("CFOIL_ZOHO_DESK_URL", "https://desk.zoho.in"), OrgID: e["CFOIL_ZOHO_ORG_ID"],
 			DepartmentID: e["CFOIL_ZOHO_DEPARTMENT_ID"], ContactEmail: e["CFOIL_ZOHO_CONTACT_EMAIL"],

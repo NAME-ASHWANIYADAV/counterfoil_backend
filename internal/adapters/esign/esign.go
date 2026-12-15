@@ -1,8 +1,8 @@
 // Package esign is the adapter for an e-signature system that speaks the
 // shape of DocuSign's public eSignature REST API (v2.1): envelopes with
 // text custom fields, envelope get and list, void and recipient
-// correction. Today it is bound to the stand-in in internal/mocksrv; the
-// real DocuSign account (JWT auth) comes later.
+// correction. It is bound to the stand-in in internal/mocksrv; with a
+// token (NewAuthed) the docusign package points it at a real account.
 //
 // Our reference goes in the envelope's text custom field cfoil_ref, and
 // Find searches by it before any create, so a create whose reply was lost
@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"counterfoil/internal/adapters"
+	"counterfoil/internal/adapters/oauth"
 	"counterfoil/internal/core"
 )
 
@@ -49,6 +50,8 @@ type Adapter struct {
 	contract adapters.Contract
 	client   *http.Client
 	docs     DocSource
+	auth     oauth.Doer // nil for the stand-in
+	maxWait  time.Duration
 }
 
 var (
@@ -62,16 +65,32 @@ var (
 // maxDocument bounds a combined-document download.
 const maxDocument = 16 << 20
 
+// send sends one request built by newReq: with a token through
+// oauth.DoLimited (Authorization set there, refreshed once on a 401, a 429
+// returned as *oauth.RateLimited), else plainly.
+func (a *Adapter) send(ctx context.Context, newReq func() (*http.Request, error)) (*http.Response, error) {
+	if a.auth == nil {
+		req, err := newReq()
+		if err != nil {
+			return nil, err
+		}
+		return a.client.Do(req.WithContext(ctx))
+	}
+	return oauth.DoLimited(ctx, a.auth, a.client, newReq, a.maxWait)
+}
+
 // Document downloads an envelope's combined document (the signed PDF).
 func (a *Adapter) Document(ctx context.Context, id string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", a.envelopes("/"+url.PathEscape(id)+"/documents/combined"), nil)
+	resp, err := a.send(ctx, func() (*http.Request, error) {
+		req, err := http.NewRequest("GET", a.envelopes("/"+url.PathEscape(id)+"/documents/combined"), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/pdf")
+		return req, nil
+	})
 	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/pdf")
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("esign: download %s: %w", id, err)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxDocument+1))
@@ -96,6 +115,17 @@ func New(base, account string, c adapters.Contract, client *http.Client, docs Do
 	return &Adapter{base: strings.TrimRight(base, "/"), account: account, contract: c, client: client, docs: docs}
 }
 
+// NewAuthed is New for a real account: every request carries a token from
+// auth, and a 429 within maxWait is waited out once.
+func NewAuthed(base, account string, c adapters.Contract, client *http.Client, docs DocSource, auth oauth.Doer, maxWait time.Duration) *Adapter {
+	a := New(base, account, c, client, docs)
+	a.auth, a.maxWait = auth, maxWait
+	if a.maxWait == 0 {
+		a.maxWait = 5 * time.Second
+	}
+	return a
+}
+
 func (a *Adapter) Name() string                { return a.contract.Adapter }
 func (a *Adapter) Contract() adapters.Contract { return a.contract }
 
@@ -104,25 +134,31 @@ func (a *Adapter) envelopes(path string) string {
 }
 
 func (a *Adapter) do(ctx context.Context, method, u string, body any) (int, map[string]any, error) {
-	var rd io.Reader
+	var payload []byte
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return 0, nil, err
 		}
-		rd = bytes.NewReader(b)
+		payload = b
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	resp, err := a.send(ctx, func() (*http.Request, error) {
+		var rd io.Reader
+		if payload != nil {
+			rd = bytes.NewReader(payload)
+		}
+		req, err := http.NewRequest(method, u, rd)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/json")
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		return req, nil
+	})
 	if err != nil {
-		return 0, nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := a.client.Do(req)
-	if err != nil {
-		return 0, nil, err
+		return 0, nil, fmt.Errorf("esign: %s %s: %w", method, strings.SplitN(strings.TrimPrefix(u, a.base), "?", 2)[0], err)
 	}
 	defer resp.Body.Close()
 	var out map[string]any
@@ -163,7 +199,10 @@ func SignerEmail(rec map[string]any) string {
 
 // List returns the envelopes whose cfoil_ref custom field holds ref.
 func (a *Adapter) List(ctx context.Context, _ string, ref string) ([]adapters.Record, error) {
-	q := url.Values{"custom_field": {FieldRef + "=" + ref}, "from_date": {"2000-01-01T00:00:00Z"}}
+	// DocuSign needs from_date alongside custom_field, and lists custom
+	// fields and recipients only when asked (include).
+	q := url.Values{"custom_field": {FieldRef + "=" + ref}, "from_date": {"2000-01-01T00:00:00Z"},
+		"include": {"custom_fields,recipients"}}
 	code, body, err := a.do(ctx, "GET", a.envelopes("?"+q.Encode()), nil)
 	if err != nil {
 		return nil, err

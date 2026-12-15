@@ -2,7 +2,11 @@ package kernel
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,6 +29,16 @@ func realEnv(t *testing.T) {
 	t.Setenv("CFOIL_ENTRA_DOMAIN", "cfoil.example")
 	t.Setenv("CFOIL_OUTLOOK_SENDER", "hr-bot@cfoil.example")
 	t.Setenv("CFOIL_TEAMS_CHANNELS", "celebrations=team-1/19:chan-1@thread.tacv2")
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kf := filepath.Join(t.TempDir(), "docusign.pem")
+	writeFile(t, kf, string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})))
+	t.Setenv("CFOIL_DOCUSIGN_AUTH_HOST", "account-d.docusign.com")
+	t.Setenv("CFOIL_DOCUSIGN_INTEGRATION_KEY", "test-integration-key")
+	t.Setenv("CFOIL_DOCUSIGN_USER_ID", "test-user-guid")
+	t.Setenv("CFOIL_DOCUSIGN_RSA_KEY_FILE", kf)
 }
 
 // switchedDir is an integrations directory after the documented switch:
@@ -64,7 +78,7 @@ func TestSwitchedBindingsBuildRealAdapters(t *testing.T) {
 	if err := reg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for action, want := range map[string]string{"itsm.ticket.create": "zoho_desk", "directory.sessions.revoke": "entra", "directory.disable": "entra", "mail.send": "outlook", "chat.post": "teams"} {
+	for action, want := range map[string]string{"itsm.ticket.create": "zoho_desk", "directory.sessions.revoke": "entra", "directory.disable": "entra", "mail.send": "outlook", "chat.post": "teams", "esign.envelope.create": "docusign"} {
 		ad, _, err := reg.Resolve(action)
 		if err != nil || ad.Name() != want || ad.Contract().Mode != adapters.ModeReal {
 			t.Fatalf("%s resolves to %v (%v)", action, ad, err)

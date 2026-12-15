@@ -24,8 +24,16 @@ func TestRealContractsCoverJourneyFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The e-signature stand-in has its own contract: merge its actions.
+	es, err := adapters.LoadContract(filepath.Join(root, "contracts", "esign_standin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range es.Actions {
+		stand.Actions[k] = v
+	}
 	real := map[string]adapters.Contract{} // family -> real contract
-	for _, name := range []string{"zoho_desk", "entra", "outlook", "teams"} {
+	for _, name := range []string{"zoho_desk", "entra", "outlook", "teams", "docusign"} {
 		c, err := adapters.LoadContract(filepath.Join(root, "contracts.real", name+".json"))
 		if err != nil {
 			t.Fatal(err)

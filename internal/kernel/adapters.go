@@ -14,6 +14,7 @@ import (
 
 	"counterfoil/internal/adapters"
 	"counterfoil/internal/adapters/darwinbox"
+	"counterfoil/internal/adapters/docusign"
 	"counterfoil/internal/adapters/entra"
 	"counterfoil/internal/adapters/esign"
 	"counterfoil/internal/adapters/fault"
@@ -77,7 +78,7 @@ func buildRegistry(cfg Config, allowed func(string) bool) (*adapters.Registry, m
 		case "darwinbox_standin":
 			// The Darwinbox stand-in the intake poller reads (HRISURL).
 			ad = darwinbox.New(cfg.HRISURL, cfg.HRISKey, c, &http.Client{Timeout: cfg.DispatchTimeout})
-		case "zoho_desk", "entra", "outlook", "teams":
+		case "zoho_desk", "entra", "outlook", "teams", "docusign":
 			// Real systems: credentials from the environment only.
 			if ad, err = deps.build(c); err != nil {
 				return nil, nil, fmt.Errorf("contract %s: %w", p, err)
@@ -276,6 +277,25 @@ func (d *realDeps) build(c adapters.Contract) (adapters.Adapter, error) {
 			return nil, err
 		}
 		return teams.New(teams.Config{Base: graph, Channels: chans}, c, tok, hc)
+	case "docusign":
+		e, err := needEnv("CFOIL_DOCUSIGN_AUTH_HOST", "CFOIL_DOCUSIGN_INTEGRATION_KEY", "CFOIL_DOCUSIGN_USER_ID", "CFOIL_DOCUSIGN_RSA_KEY_FILE")
+		if err != nil {
+			return nil, err
+		}
+		pemBytes, err := os.ReadFile(e["CFOIL_DOCUSIGN_RSA_KEY_FILE"])
+		if err != nil {
+			return nil, errors.New("docusign: the RSA key file named by CFOIL_DOCUSIGN_RSA_KEY_FILE cannot be read")
+		}
+		key, err := oauth.ParseRSAPrivateKey(pemBytes)
+		if err != nil {
+			return nil, err
+		}
+		host := e["CFOIL_DOCUSIGN_AUTH_HOST"]
+		tok := oauth.JWTBearer(docusign.TokenURL(host), oauth.JWTClaims{Issuer: e["CFOIL_DOCUSIGN_INTEGRATION_KEY"],
+			Subject: e["CFOIL_DOCUSIGN_USER_ID"], Audience: host, Scope: docusign.Scope}, key, hc)
+		docs := DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
+		return docusign.New(docusign.Config{AuthHost: host, AccountID: os.Getenv("CFOIL_DOCUSIGN_ACCOUNT_ID")}, c, tok,
+			&http.Client{Timeout: 30 * time.Second}, docs.Get)
 	}
 	return nil, fmt.Errorf("no real adapter %q", c.Adapter)
 }

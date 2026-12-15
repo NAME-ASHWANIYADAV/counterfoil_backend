@@ -1,0 +1,38 @@
+{
+  "format": "counterfoil.adapter/v1",
+  "adapter": "docusign",
+  "system": "DocuSign eSignature REST API v2.1 (JWT grant, RS256; account and base URI from userinfo): our ref in the cfoil_ref envelope text custom field, searched with listStatusChanges before any create; status read back by envelope id; the combined signed PDF downloaded for hashing; built from DocuSign's public documentation, not yet run against a developer account (docs/superpowers/notes/2026-12-16-spikes.md)",
+  "mode": "real",
+  "auth": "oauth_jwt_rs256",
+  "env": ["CFOIL_DOCUSIGN_AUTH_HOST", "CFOIL_DOCUSIGN_INTEGRATION_KEY", "CFOIL_DOCUSIGN_USER_ID", "CFOIL_DOCUSIGN_RSA_KEY_FILE"],
+  "read_fields": ["envelopeId", "status", "statusChangedDateTime", "voidedReason", "customFields", "recipients"],
+  "actions": {
+    "esign.envelope.create": {
+      "identity_fields": ["offer_ref", "document_hash"],
+      "write_fields": ["employee_id", "offer_ref", "signer_name", "signer_email", "document_hash", "template_version", "subject"],
+      "idempotency": "search_before_create",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 30,
+      "params": {"custom_field": "cfoil_ref"}
+    },
+    "esign.envelope.void": {
+      "identity_fields": ["envelope_id"],
+      "write_fields": ["employee_id", "offer_ref", "envelope_id", "reason"],
+      "idempotency": "convergent",
+      "read_back": "by_id",
+      "evidence": "attributed",
+      "lag_seconds": 0,
+      "params": {}
+    },
+    "esign.envelope.correct": {
+      "identity_fields": ["envelope_id", "signer_email"],
+      "write_fields": ["employee_id", "offer_ref", "envelope_id", "signer_name", "signer_email"],
+      "idempotency": "convergent",
+      "read_back": "by_id",
+      "evidence": "observed",
+      "lag_seconds": 0,
+      "params": {}
+    }
+  }
+}

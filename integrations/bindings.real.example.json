@@ -9,7 +9,7 @@
     "mail": "outlook",
     "chat": "teams",
     "canary": "standin",
-    "esign": "esign_standin",
+    "esign": "docusign",
     "hris": "darwinbox_standin"
   }
 }

@@ -90,6 +90,7 @@ func (f *fakeDesk) serve(w http.ResponseWriter, r *http.Request) {
 		body["id"] = id
 		body["status"] = "Open"
 		body["createdBy"] = "api-user-1" // the API user the token belongs to
+		body["channel"] = "API"
 		if body["contactId"] == nil && body["contact"] == nil {
 			zerr(w, 422, "INVALID_DATA", "contactId or contact is required")
 			return
@@ -438,12 +439,22 @@ func TestErrorsCarryNoToken(t *testing.T) {
 // spoof inserts a ticket someone else raised (by mail or the portal),
 // whose subject carries our tag.
 func (f *fakeDesk) spoof(subject, contactID, creator string, cf map[string]any) {
+	f.spoofVia(subject, contactID, creator, "Email", cf)
+}
+
+func (f *fakeDesk) spoofVia(subject, contactID, creator, channel string, cf map[string]any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.nextID++
 	id := fmt.Sprint(f.nextID)
 	tk := map[string]any{"id": id, "subject": subject, "departmentId": "dep-1", "contactId": contactID,
-		"createdBy": creator, "status": "Open", "dueDate": "2026-12-20T12:30:00.000Z"}
+		"createdBy": creator, "channel": channel, "status": "Open", "dueDate": "2026-12-20T12:30:00.000Z"}
+	if creator == "" {
+		delete(tk, "createdBy")
+	}
+	if channel == "" {
+		delete(tk, "channel")
+	}
 	if cf != nil {
 		tk["cf"] = cf
 	}
@@ -486,5 +497,24 @@ func TestRefIsKeyed(t *testing.T) {
 	}
 	if _, err := New(Config{Base: f.URL, OrgID: "o", DepartmentID: "d", RefKey: []byte("k"), RefMode: RefSubjectTag}, contract(t), f.tok.Manager(), nil); err == nil {
 		t.Fatal("subject-tag mode built without our contact id")
+	}
+}
+
+// Subject-tag mode fails closed: it needs our API user's id to start, and
+// a tagged ticket whose creator or channel is missing, or not ours, is
+// not matched.
+func TestSubjectTagFailsClosed(t *testing.T) {
+	f := newFakeDesk(t)
+	if _, err := New(Config{Base: f.URL, OrgID: "o", DepartmentID: "d", RefKey: []byte("k"), RefMode: RefSubjectTag, ContactID: "contact-1"}, contract(t), f.tok.Manager(), nil); err == nil {
+		t.Fatal("subject-tag mode built without our API user id")
+	}
+	a := newAdapter(t, f, func(c *Config) { c.RefMode = RefSubjectTag })
+	in := intent(key1, ActCreate, createArgs)
+	subj := "laptop_provision: Asha Verma (71002) [cfoil-" + a.Ref(in) + "]"
+	f.spoofVia(subj, "contact-1", "", "API", nil)           // creator missing
+	f.spoofVia(subj, "contact-1", "api-user-1", "", nil)    // channel missing
+	f.spoofVia(subj, "contact-1", "api-user-1", "Web", nil) // not through the API
+	if _, found, err := a.Find(context.Background(), in); found || err != nil {
+		t.Fatalf("matched a ticket with no readable creator or channel: %v %v", found, err)
 	}
 }

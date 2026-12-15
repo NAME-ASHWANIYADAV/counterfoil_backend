@@ -15,8 +15,8 @@
 // custom_field mode only the custom field counts, since anyone who can
 // raise a ticket can type a subject. Where the plan does not keep custom
 // fields, ref_mode "subject_tag" searches by the tag and counts only a
-// ticket raised under our contact and department (and by our API user,
-// when its id is configured). An update or a close writes our reference
+// ticket raised under our contact and department, by our API user,
+// through the API channel. An update or a close writes our reference
 // to a second custom field (cf_counterfoil_last), so its read-back is
 // attributed.
 //
@@ -72,7 +72,8 @@ type Config struct {
 	DepartmentID string
 	ContactEmail string // the contact tickets are raised under (IT's own desk address)
 	ContactID    string // that contact's id: required in subject_tag mode
-	APIUserID    string // the agent id Zoho records as a ticket's creator for our API calls, when known
+	APIUserID    string // the agent id Zoho records as the creator of our API calls: required in subject_tag mode
+	Channel      string // the channel Zoho records for a ticket created through the API (default "API")
 	RefKey       []byte // HMAC key for our reference (CFOIL_REF_HMAC_KEY); required
 	RefMode      string // custom_field (default, or the contract's ref_mode) | subject_tag
 	DailyCredits int    // 0: the contract's daily_api_credits
@@ -121,8 +122,11 @@ func New(cfg Config, c adapters.Contract, auth *oauth.Manager, hc *http.Client) 
 	if cfg.RefMode != RefCustomField && cfg.RefMode != RefSubjectTag {
 		return nil, fmt.Errorf("zoho_desk: ref_mode %q is neither %s nor %s", cfg.RefMode, RefCustomField, RefSubjectTag)
 	}
-	if cfg.RefMode == RefSubjectTag && cfg.ContactID == "" {
-		return nil, fmt.Errorf("zoho_desk: subject_tag mode needs our contact id (CFOIL_ZOHO_CONTACT_ID) to tell our tickets from others")
+	if cfg.RefMode == RefSubjectTag && (cfg.ContactID == "" || cfg.APIUserID == "") {
+		return nil, fmt.Errorf("zoho_desk: subject_tag mode needs our contact id and API user id (CFOIL_ZOHO_CONTACT_ID, CFOIL_ZOHO_API_USER_ID) to tell our tickets from others")
+	}
+	if cfg.Channel == "" {
+		cfg.Channel = "API"
 	}
 	if cfg.DailyCredits == 0 {
 		cfg.DailyCredits, _ = strconv.Atoi(spec.Params["daily_api_credits"])
@@ -254,8 +258,9 @@ func tag(r string) string { return "cfoil-" + r }
 // carriesRef reports whether a ticket is ours and carries the reference r.
 // In custom_field mode only the custom field counts: anyone who can raise
 // a ticket can type a subject. In subject_tag mode the subject tag counts
-// only on a ticket Counterfoil raised: our contact and department, and
-// our API user as its creator when that is known.
+// only on a ticket Counterfoil raised: our contact and department, our
+// API user as its creator and the API as its channel. A ticket whose
+// creator or channel cannot be read is not ours (fail closed).
 func (a *Adapter) carriesRef(tk map[string]any, r string) bool {
 	if a.cfg.RefMode == RefCustomField {
 		cf, _ := tk["cf"].(map[string]any)
@@ -267,10 +272,11 @@ func (a *Adapter) carriesRef(tk map[string]any, r string) bool {
 	if str(tk, "contactId") != a.cfg.ContactID || str(tk, "departmentId") != a.cfg.DepartmentID {
 		return false
 	}
-	if a.cfg.APIUserID != "" && fmt.Sprint(tk["createdBy"]) != a.cfg.APIUserID {
+	creator, _ := tk["createdBy"].(string)
+	if creator == "" || creator != a.cfg.APIUserID {
 		return false
 	}
-	return true
+	return str(tk, "channel") == a.cfg.Channel
 }
 
 func (a *Adapter) lastRefOf(tk map[string]any) string {

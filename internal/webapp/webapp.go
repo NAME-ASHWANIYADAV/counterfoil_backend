@@ -47,6 +47,7 @@ func New(app *kernel.App) (*Server, error) {
 		"fdisplay":  kernel.FDisplay,
 		"short":     core.Short,
 		"hasPrefix": strings.HasPrefix,
+		"join":      strings.Join,
 		"inr": func(v any) string {
 			f, ok := v.(float64)
 			if !ok {
@@ -127,13 +128,34 @@ type Page struct {
 	Kill    kernel.KillSwitch
 	Partial bool
 	Data    any
+	// Modes is the mode banner: each bound family, stand-in or real.
+	Modes ModeBanner
+}
+
+// ModeBanner says which families reach real systems and which stand-ins.
+type ModeBanner struct {
+	Real, Standin []string // "family (adapter)"
+}
+
+func (s *Server) modeBanner() ModeBanner {
+	var b ModeBanner
+	for _, m := range s.app.Modes() {
+		label := m.Family + " (" + m.Adapter + ")"
+		if m.Mode == "real" {
+			b.Real = append(b.Real, label)
+		} else {
+			b.Standin = append(b.Standin, m.Family)
+		}
+	}
+	return b
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name, active, titleStr string, data any) {
 	u, _ := s.user(r)
 	// Templates receive already-filtered data (spec §6).
 	p := Page{Title: titleStr, Active: active, User: u, Flash: s.takeFlash(r),
-		Kill: s.app.Kill(), Partial: r.URL.Query().Get("partial") == "1", Data: s.filterFor(u, data)}
+		Kill: s.app.Kill(), Partial: r.URL.Query().Get("partial") == "1", Data: s.filterFor(u, data),
+		Modes: s.modeBanner()}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	tname := name
 	if p.Partial {

@@ -1225,18 +1225,18 @@ func (a *App) notifyEmployee(c *core.Case, emp core.Employee) {
 			"channel": "web chat"}})
 }
 
-// recordsCheck reads the target stand-ins (reads only) and reconciles them
+// recordsCheck reads the target systems through their adapters (reads only) and reconciles them
 // against the HR record.
 func (a *App) recordsCheck(emp core.Employee) (string, map[string]any) {
 	facts := map[string]any{}
 	var notes []string
-	if rec, err := a.mockGet("/directory/users/" + emp.Email); err == nil {
+	if rec, err := a.LiveDirectory(emp.Email); err == nil {
 		facts["directory_status"] = str(rec, "status")
 		notes = append(notes, "directory: "+str(rec, "status"))
 	} else {
 		notes = append(notes, "directory: unreachable")
 	}
-	if rec, err := a.mockGet("/cards/cards/" + emp.CardID); err == nil {
+	if rec, err := a.LiveCard(emp.CardID); err == nil {
 		facts["card_status"] = str(rec, "status")
 		notes = append(notes, "card "+emp.CardID+": "+str(rec, "status"))
 	} else {

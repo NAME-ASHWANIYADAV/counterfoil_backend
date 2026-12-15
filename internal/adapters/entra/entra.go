@@ -218,6 +218,26 @@ func (a *Adapter) get(ctx context.Context, key string) (map[string]any, int, err
 	return body, st, nil
 }
 
+// Get reads one account by object id or UPN (the investigation and the
+// router's directory reads), with "status" as the stand-in names it
+// (enabled or disabled) and "sessions_valid_from". A 404 is ErrNotFound.
+func (a *Adapter) Get(ctx context.Context, _ string, id string) (adapters.Record, error) {
+	u, st, err := a.get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if st == 404 {
+		return nil, fmt.Errorf("entra: %s: %w", id, adapters.ErrNotFound)
+	}
+	status := "disabled"
+	if b, _ := u["accountEnabled"].(bool); b {
+		status = "enabled"
+	}
+	return adapters.Record{"id": str(u, "id"), "email": str(u, "userPrincipalName"), "name": str(u, "displayName"),
+		"employee_id": str(u, "employeeId"), "status": status,
+		"sessions_valid_from": str(u, "signInSessionsValidFromDateTime")}, nil
+}
+
 // account finds the intent's account: by employee id, else by the work
 // address when it is in the tenant's domain and carries the same employee
 // id. Several accounts with the employee id are a conflict.

@@ -130,6 +130,17 @@ func (r *Registry) Validate() error {
 	return fmt.Errorf("bindings name adapters that are not registered: %s", strings.Join(missing, ", "))
 }
 
+// Families returns a copy of the bindings: action family -> adapter name.
+func (r *Registry) Families() map[string]string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]string, len(r.bindings.Families))
+	for k, v := range r.bindings.Families {
+		out[k] = v
+	}
+	return out
+}
+
 // Adapters returns all registered adapters sorted by name.
 func (r *Registry) Adapters() []Adapter {
 	r.mu.RLock()

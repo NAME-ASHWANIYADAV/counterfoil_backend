@@ -68,6 +68,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /people/{id}", s.personPage)
 	m.HandleFunc("GET /clocks", s.clocksPage)
 	m.HandleFunc("GET /readiness", s.readinessPage)
+	m.HandleFunc("GET /adapters", s.adaptersPage)
 	m.HandleFunc("GET /clearance", s.clearancePage)
 	m.HandleFunc("GET /milestones", s.milestonesPage)
 	m.HandleFunc("POST /milestones/run", s.milestonesRun)
@@ -1082,6 +1083,16 @@ type adminVM struct {
 
 var lastChecks = map[string]kernel.CheckResult{}
 var lastCanaries []kernel.CanaryResult
+
+// adaptersPage is the adapter health page: deny by default, open only to
+// the roles that run the systems (HR operations, the HR admin, IT).
+func (s *Server) adaptersPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireUser(w, r, "hrops", "hradmin", "it"); !ok {
+		return
+	}
+	type vm struct{ Rows []kernel.FamilyStatus }
+	s.render(w, r, "adapters", "adapters", "Systems", vm{Rows: s.app.AdapterStatus(r.Context())})
+}
 
 func (s *Server) adminPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireUser(w, r, "hrops", "hradmin"); !ok {

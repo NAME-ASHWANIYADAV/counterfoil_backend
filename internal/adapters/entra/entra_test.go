@@ -423,3 +423,18 @@ func TestUPNLocalPart(t *testing.T) {
 		}
 	}
 }
+
+// Get reads one account by UPN for the investigation and router reads,
+// with the stand-in's status word; a missing account is ErrNotFound.
+func TestGetReadsOneAccount(t *testing.T) {
+	f := newFakeGraph(t)
+	f.add("50001", "asha.verma@cfoil.example", "Asha Verma", false)
+	a := newAdapter(t, f)
+	rec, err := a.Get(ctx, ActDisable, "asha.verma@cfoil.example")
+	if err != nil || rec["status"] != "disabled" || rec["employee_id"] != "50001" {
+		t.Fatalf("get = %v %v", rec, err)
+	}
+	if _, err := a.Get(ctx, ActDisable, "nobody@cfoil.example"); !errors.Is(err, adapters.ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+}

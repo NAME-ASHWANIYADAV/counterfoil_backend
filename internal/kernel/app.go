@@ -461,6 +461,7 @@ func (a *App) bootstrap() error {
 // emit appends a receipt to the chain and applies it to state. Callers
 // must NOT hold a.mu.
 func (a *App) emit(r core.Receipt) error {
+	a.stampMode(&r)
 	done, err := a.chain.Append(r)
 	if err != nil {
 		return err
@@ -470,6 +471,43 @@ func (a *App) emit(r core.Receipt) error {
 	a.mu.Unlock()
 	a.tryCloseClocks(done)
 	return nil
+}
+
+// stampMode records on every effect receipt whether the system it is about
+// is a stand-in or the real one (I13): the adapter bound to the effect's
+// action and its contract's mode, as they were when the receipt was made.
+func (a *App) stampMode(r *core.Receipt) {
+	if !strings.HasPrefix(r.Action, "effect.") || a.adapters == nil {
+		return
+	}
+	if _, has := r.Data["mode"]; has {
+		return
+	}
+	action := str(r.Data, "action")
+	if action == "" {
+		if k := str(r.Data, "intent_key"); k != "" {
+			for _, in := range a.ledger.All() {
+				if core.Short(in.Key) == k {
+					action = in.Action
+					break
+				}
+			}
+		}
+	}
+	if action == "" {
+		return
+	}
+	ad, _, err := a.adapters.Resolve(action)
+	if err != nil {
+		return
+	}
+	if r.Data == nil {
+		r.Data = map[string]any{}
+	}
+	r.Data["mode"] = ad.Contract().Mode
+	if _, has := r.Data["adapter"]; !has {
+		r.Data["adapter"] = ad.Name()
+	}
 }
 
 func asJSON[T any](v any) (T, bool) {

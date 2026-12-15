@@ -71,6 +71,14 @@ type Lister interface {
 // retry safety.
 var ErrConflict = errors.New("a record for this key exists and is not ours")
 
+// ErrNotFound is returned by Getter.Get when the target itself says the
+// record does not exist (not when it cannot be reached).
+var ErrNotFound = errors.New("the target has no such record")
+
+// ErrUnsupported is returned by a wrapper (the fault injector) whose
+// wrapped adapter lacks the optional capability called.
+var ErrUnsupported = errors.New("the adapter does not offer this capability")
+
 // Documenter is an optional capability: download a record's document
 // (an e-signature envelope's combined signed PDF, for example).
 type Documenter interface {

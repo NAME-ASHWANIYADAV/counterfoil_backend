@@ -146,7 +146,7 @@ func (a *App) resolveOfferChange(c *core.Case, item core.InDoubtItem, userID, re
 				x.Note = "read back on retry: the envelope is voided with our reference"
 			})
 			_ = a.emit(core.Receipt{CaseID: c.ID, StepID: item.StepID, Action: "effect.reconciled", ActorType: "agent", ActorID: "reconciler",
-				Evidence: core.EvAttributed, Data: map[string]any{"intent_key": core.Short(in.Key), "external_ref": env,
+				Evidence: core.EvAttributed, Data: map[string]any{"action": in.Action, "intent_key": core.Short(in.Key), "external_ref": env,
 					"note": "the void landed after all; nothing was sent again"}})
 			a.markStepDone(c.ID, a.mustStepDef(c.ID, item.StepID), "agent:reconciler", false, core.EvAttributed, "void read back with our reference")
 			a.Evaluate(c.ID)

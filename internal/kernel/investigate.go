@@ -5,12 +5,10 @@
 package kernel
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"sort"
 
+	"counterfoil/internal/adapters"
 	"counterfoil/internal/core"
 )
 
@@ -107,32 +105,40 @@ func (a *App) ReadTargetForItem(itemID string) (map[string]any, error) {
 	if extRef != "" {
 		out["record_id"] = extRef
 	}
-	if recs, err := a.mockList(def.Effect.ReadBack.Collection, core.Short(in.Key)); err == nil {
+	if ad, _, err := a.adapters.Resolve(in.Action); err == nil {
+		out["adapter"], out["mode"] = ad.Name(), ad.Contract().Mode
+	}
+	if recs, err := a.listByRef(in.Action, core.Short(in.Key)); err == nil {
 		out["records_by_our_reference"] = recs
 	}
 	return out, nil
 }
 
-// mockList fetches the target collection filtered by our reference,
-// trimmed to a handful of records.
-func (a *App) mockList(collection, clientRef string) ([]map[string]any, error) {
-	client := &http.Client{Timeout: a.cfg.DispatchTimeout}
-	resp, err := client.Get(fmt.Sprintf("%s/%s?client_ref=%s", a.cfg.MocksURL, collection, clientRef))
+// listByRef lists the target's records carrying our reference through the
+// bound adapter (when it can list), trimmed to a handful.
+func (a *App) listByRef(action, clientRef string) ([]map[string]any, error) {
+	ad, _, err := a.adapters.Resolve(action)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("target status %d", resp.StatusCode)
+	l, ok := ad.(adapters.Lister)
+	if !ok {
+		return nil, fmt.Errorf("the %s adapter cannot list records", ad.Name())
 	}
-	var m []map[string]any
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&m); err != nil {
+	ctx, cancel := a.opCtx()
+	defer cancel()
+	recs, err := l.List(ctx, action, clientRef)
+	if err != nil {
 		return nil, err
 	}
-	if len(m) > 5 {
-		m = m[:5]
+	if len(recs) > 5 {
+		recs = recs[:5]
 	}
-	return m, nil
+	out := make([]map[string]any, len(recs))
+	for i, r := range recs {
+		out[i] = r
+	}
+	return out, nil
 }
 
 // ReceiptSummaries condenses a case's receipts for the model: sequence,

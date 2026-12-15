@@ -49,6 +49,9 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
     {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin")}}
       <a href="/admin" {{if eq .Active "admin"}}class="on"{{end}}><span class="dot"></span>Controls &amp; drills</a>
     {{end}}
+    {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "it")}}
+      <a href="/adapters" {{if eq .Active "adapters"}}class="on"{{end}}><span class="dot"></span>Systems</a>
+    {{end}}
     {{if or (eq .User.Role "payroll") (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
       <a href="/mandates" {{if eq .Active "mandates"}}class="on"{{end}}><span class="dot"></span>Mandates</a>
     {{end}}
@@ -70,6 +73,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
   </div>
 </aside>
 <div class="content">
+  {{if .User.ID}}<div class="modebar">{{if .Modes.Real}}<strong>Real systems:</strong> {{join .Modes.Real ", "}}{{if .Modes.Standin}} · <span class="sub">stand-in: {{join .Modes.Standin ", "}}</span>{{end}}{{else}}All systems are stand-ins ({{join .Modes.Standin ", "}}){{end}}{{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "it")}} · <a href="/adapters">Systems</a>{{end}}</div>{{end}}
   {{if .Kill.On}}<div class="killbar">⏸ Kill switch is ON ({{.Kill.Scope}}) — the next action is blocked.
     <span class="sub">Clocks keep running: pausing agents never extends a legal deadline.</span></div>{{end}}
   {{if .Flash}}<div class="flash{{if hasPrefix .Flash "REFUSED"}} refuse{{end}}">{{.Flash}}</div>{{end}}

@@ -107,6 +107,8 @@ code,.mono{font-family:var(--mono);font-size:.94em}
 .topbar .crumb{color:var(--muted);font-size:12.5px;max-width:72ch}
 .killbar{background:var(--fail);color:#fff;padding:9px 14px;border-radius:var(--r);margin:0 0 16px;
   font-weight:600;font-size:13px;display:flex;gap:10px;align-items:center}
+.modebar{font-size:12px;color:var(--muted,#555);padding:4px 2px;margin:0 0 10px}
+.modebar .sub{opacity:.85}
 .killbar .sub{font-weight:400;opacity:.92}
 .flash{background:var(--navy);color:#fff;padding:10px 14px;border-radius:var(--r);margin:0 0 16px;
   font-size:13px;animation:flashin .5s var(--ease-toast) both}
@@ -398,7 +400,7 @@ form.inline{display:inline}
 /* ---------- print */
 @media print{
   body{background:#fff}
-  .side,.topbar,.flash,.killbar,.noprint,.chat .bar,form,.btn{display:none!important}
+  .side,.topbar,.flash,.killbar,.modebar,.noprint,.chat .bar,form,.btn{display:none!important}
   .content{padding:0;max-width:none}
   .letter{box-shadow:none;border:0;margin:0;max-width:none;padding:24px 8px}
   .card{box-shadow:none}

@@ -1,0 +1,22 @@
+{{define "adapters"}}{{template "head" .}}
+<div class="topbar"><h1>Systems</h1>
+  <span class="crumb">which system each kind of action reaches, whether it is a stand-in or the real one, and its last health</span></div>
+<main id="main">{{template "adapters-main" .}}</main>
+{{template "foot" .}}{{end}}
+
+{{define "adapters-main"}}
+<div class="stack">
+  <div class="card tight">
+    <div class="hd"><h2>Bound systems</h2><span class="note">bindings change only by a reviewed deploy; this page changes nothing</span></div>
+    <table class="t">
+      <tr><th style="width:110px">Family</th><th style="width:140px">Adapter</th><th style="width:90px">Mode</th><th style="width:80px">Health</th><th>Detail</th></tr>
+      {{range .Data.Rows}}
+      <tr><td><code>{{.Family}}</code></td><td>{{.Adapter}}</td>
+        <td>{{if eq .Mode "real"}}<strong>real</strong>{{else if eq .Mode "standin"}}stand-in{{else}}{{.Mode}}{{end}}</td>
+        <td>{{if .OK}}ok{{else}}<strong style="color:var(--fail)">not ok</strong>{{end}}</td>
+        <td><span class="note">{{.Detail}}</span></td></tr>
+      {{end}}
+    </table>
+  </div>
+</div>
+{{end}}

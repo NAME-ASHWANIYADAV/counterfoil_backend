@@ -160,7 +160,7 @@ func (i *Injector) Health(ctx context.Context) adapters.Health {
 func (i *Injector) List(ctx context.Context, action, ref string) ([]adapters.Record, error) {
 	l, ok := i.inner.(adapters.Lister)
 	if !ok {
-		return nil, fmt.Errorf("adapter %s cannot list records", i.inner.Name())
+		return nil, fmt.Errorf("adapter %s cannot list records: %w", i.inner.Name(), adapters.ErrUnsupported)
 	}
 	return l.List(ctx, action, ref)
 }
@@ -169,7 +169,7 @@ func (i *Injector) List(ctx context.Context, action, ref string) ([]adapters.Rec
 func (i *Injector) Get(ctx context.Context, action, id string) (adapters.Record, error) {
 	g, ok := i.inner.(adapters.Getter)
 	if !ok {
-		return nil, fmt.Errorf("adapter %s cannot read records by id", i.inner.Name())
+		return nil, fmt.Errorf("adapter %s cannot read records by id: %w", i.inner.Name(), adapters.ErrUnsupported)
 	}
 	return g.Get(ctx, action, id)
 }
@@ -179,7 +179,7 @@ func (i *Injector) Get(ctx context.Context, action, id string) (adapters.Record,
 func (i *Injector) Document(ctx context.Context, id string) ([]byte, error) {
 	d, ok := i.inner.(adapters.Documenter)
 	if !ok {
-		return nil, fmt.Errorf("adapter %s cannot download documents", i.inner.Name())
+		return nil, fmt.Errorf("adapter %s cannot download documents: %w", i.inner.Name(), adapters.ErrUnsupported)
 	}
 	return d.Document(ctx, id)
 }

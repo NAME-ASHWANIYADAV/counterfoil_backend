@@ -242,7 +242,7 @@ func (a *App) commitFound(c *core.Case, def StepDef, in core.Intent, ad adapters
 	_ = a.emit(core.Receipt{
 		CaseID: c.ID, StepID: def.ID, Action: "effect.found_existing", ActorType: "agent",
 		ActorID: "dispatcher", Evidence: spec.Evidence,
-		Data: map[string]any{"action": def.Effect.Action, "adapter": ad.Name(),
+		Data: map[string]any{"action": def.Effect.Action, "adapter": ad.Name(), "mode": ad.Contract().Mode,
 			"intent_key": core.Short(in.Key), "external_ref": extRef, "note": note},
 	})
 	a.settleOutcome(c.ID, def, dispatchOutcome{intent: st, verdict: "done", evidence: spec.Evidence, note: note})
@@ -580,7 +580,7 @@ func (a *App) sendAndReadBack(in core.Intent, def StepDef, firstSend bool) dispa
 		})
 		_ = a.emit(core.Receipt{CaseID: in.CaseID, StepID: in.StepID, Action: "effect.retried",
 			ActorType: "agent", ActorID: "dispatcher",
-			Data: map[string]any{"intent_key": core.Short(in.Key), "attempt": st.Attempts,
+			Data: map[string]any{"action": in.Action, "intent_key": core.Short(in.Key), "attempt": st.Attempts,
 				"why": "transport error and read-back found nothing; target enforces our request ID"}})
 		return a.sendAndReadBack(st, def, true)
 
@@ -732,7 +732,7 @@ func (a *App) reconcileIntent(in core.Intent, def StepDef) {
 		})
 		_ = a.emit(core.Receipt{CaseID: in.CaseID, StepID: in.StepID, Action: "effect.reconciled",
 			ActorType: "agent", ActorID: "reconciler", Evidence: evidence,
-			Data: map[string]any{"intent_key": core.Short(in.Key), "external_ref": extRef,
+			Data: map[string]any{"action": in.Action, "intent_key": core.Short(in.Key), "external_ref": extRef,
 				"note": "found the original effect; nothing was sent again"}})
 		a.settleOutcome(in.CaseID, def, dispatchOutcome{intent: st, verdict: "done", evidence: evidence, note: note})
 	case "not_applied":
@@ -743,7 +743,7 @@ func (a *App) reconcileIntent(in core.Intent, def StepDef) {
 			})
 			_ = a.emit(core.Receipt{CaseID: in.CaseID, StepID: in.StepID, Action: "effect.retried",
 				ActorType: "agent", ActorID: "reconciler",
-				Data: map[string]any{"intent_key": core.Short(in.Key), "attempt": st.Attempts,
+				Data: map[string]any{"action": in.Action, "intent_key": core.Short(in.Key), "attempt": st.Attempts,
 					"why": "restart reconciliation: the target holds nothing and enforces our request ID"}})
 			out := a.sendAndReadBack(st, def, true)
 			a.settleOutcome(in.CaseID, def, out)
@@ -830,7 +830,7 @@ func (a *App) queueRateLimited(in core.Intent, rl *oauth.RateLimited, during str
 	})
 	_ = a.emit(core.Receipt{CaseID: in.CaseID, StepID: in.StepID, Action: "effect.queued",
 		ActorType: "agent", ActorID: "dispatcher",
-		Data: map[string]any{"intent_key": core.Short(in.Key), "retry_after_seconds": int(wait.Round(time.Second) / time.Second),
+		Data: map[string]any{"action": in.Action, "intent_key": core.Short(in.Key), "retry_after_seconds": int(wait.Round(time.Second) / time.Second),
 			"not_before": nb.UTC().Format(time.RFC3339), "why": "the target rate limited the request (" + during + "); nothing was done"}})
 	return dispatchOutcome{intent: st, verdict: "pending", note: st.Note}
 }
@@ -921,7 +921,7 @@ func (a *App) retryQueued(in core.Intent, def StepDef) {
 	}
 	_ = a.emit(core.Receipt{CaseID: in.CaseID, StepID: in.StepID, Action: "effect.retried",
 		ActorType: "agent", ActorID: "reconciler",
-		Data: map[string]any{"intent_key": core.Short(in.Key), "attempt": st.Attempts,
+		Data: map[string]any{"action": in.Action, "intent_key": core.Short(in.Key), "attempt": st.Attempts,
 			"why": "the target's Retry-After has passed; gate checked again; find before send"}})
 	a.findThenSend(c, def, st, ad, spec, Envelope(in.Action, in.Args))
 }

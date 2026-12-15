@@ -1,0 +1,65 @@
+{
+  "format": "counterfoil.adapter/v1",
+  "adapter": "entra",
+  "system": "Microsoft Entra ID through Microsoft Graph v1.0 (users, revokeSignInSessions, directory deleted items), app-only client credentials; built from Microsoft's public documentation, not yet run against a tenant (docs/superpowers/notes/2026-12-16-spikes.md)",
+  "mode": "real",
+  "auth": "oauth_client_credentials",
+  "env": ["CFOIL_ENTRA_TENANT_ID", "CFOIL_ENTRA_CLIENT_ID", "CFOIL_ENTRA_CLIENT_SECRET", "CFOIL_ENTRA_DOMAIN"],
+  "read_fields": ["id", "userPrincipalName", "displayName", "accountEnabled", "employeeId", "signInSessionsValidFromDateTime", "onPremisesExtensionAttributes"],
+  "actions": {
+    "directory.account.create": {
+      "identity_fields": ["employee_id"],
+      "write_fields": ["employee_id", "email", "name", "enabled"],
+      "idempotency": "natural_key",
+      "read_back": "by_id",
+      "evidence": "attributed",
+      "lag_seconds": 30,
+      "params": {"ref_attribute": "extensionAttribute15", "max_suffix": "9"}
+    },
+    "directory.account.enable": {
+      "identity_fields": ["employee_id"],
+      "write_fields": ["employee_id", "email"],
+      "idempotency": "convergent",
+      "read_back": "state_probe",
+      "evidence": "attributed",
+      "lag_seconds": 30,
+      "params": {"ref_attribute": "extensionAttribute15", "session_attribute": "extensionAttribute14"}
+    },
+    "directory.account.disable": {
+      "identity_fields": ["employee_id"],
+      "write_fields": ["employee_id", "email"],
+      "idempotency": "convergent",
+      "read_back": "state_probe",
+      "evidence": "attributed",
+      "lag_seconds": 30,
+      "params": {"ref_attribute": "extensionAttribute15"}
+    },
+    "directory.disable": {
+      "identity_fields": [],
+      "write_fields": ["employee_id", "email"],
+      "idempotency": "convergent",
+      "read_back": "state_probe",
+      "evidence": "attributed",
+      "lag_seconds": 30,
+      "params": {"ref_attribute": "extensionAttribute15", "alias_of": "directory.account.disable"}
+    },
+    "directory.account.delete": {
+      "identity_fields": ["employee_id"],
+      "write_fields": ["employee_id", "email"],
+      "idempotency": "convergent",
+      "read_back": "state_probe",
+      "evidence": "attributed",
+      "lag_seconds": 30,
+      "params": {"ref_attribute": "extensionAttribute15"}
+    },
+    "directory.sessions.revoke": {
+      "identity_fields": ["employee_id"],
+      "write_fields": ["employee_id", "email"],
+      "idempotency": "convergent",
+      "read_back": "state_probe",
+      "evidence": "attributed",
+      "lag_seconds": 30,
+      "params": {"session_attribute": "extensionAttribute14", "attributed_only": "true"}
+    }
+  }
+}

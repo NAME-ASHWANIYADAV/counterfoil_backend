@@ -1,0 +1,20 @@
+{
+  "format": "counterfoil.adapter/v1",
+  "adapter": "outlook",
+  "system": "Outlook mail through Microsoft Graph v1.0 (sendMail from one service mailbox, Sent Items read back by a single-value extended property), app-only client credentials; built from Microsoft's public documentation, not yet run against a tenant (docs/superpowers/notes/2026-12-16-spikes.md)",
+  "mode": "real",
+  "auth": "oauth_client_credentials",
+  "env": ["CFOIL_ENTRA_TENANT_ID", "CFOIL_ENTRA_CLIENT_ID", "CFOIL_ENTRA_CLIENT_SECRET", "CFOIL_OUTLOOK_SENDER"],
+  "read_fields": ["id", "subject", "toRecipients", "sentDateTime", "singleValueExtendedProperties"],
+  "actions": {
+    "mail.send": {
+      "identity_fields": [],
+      "write_fields": ["employee_id", "type", "name", "email", "due", "subject", "body", "template_version"],
+      "idempotency": "search_before_create",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 30,
+      "params": {"ref_property": "String {6f1b3c2a-9d4e-4b7a-8c21-5e0f7a9d3b14} Name CounterfoilRef", "meta_property": "String {6f1b3c2a-9d4e-4b7a-8c21-5e0f7a9d3b14} Name CounterfoilMeta", "folder": "SentItems"}
+    }
+  }
+}

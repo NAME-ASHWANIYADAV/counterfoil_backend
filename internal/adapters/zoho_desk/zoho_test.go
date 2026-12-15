@@ -42,6 +42,9 @@ type fakeDesk struct {
 	// defaultChannel is the channel a ticket gets when the create names
 	// none (the portal's own default, not necessarily "API").
 	defaultChannel string
+	// searchNoCF: search results leave out the custom fields (a ticket
+	// read by id still has them).
+	searchNoCF bool
 }
 
 func newFakeDesk(t *testing.T) *fakeDesk {
@@ -138,6 +141,15 @@ func (f *fakeDesk) serve(w http.ResponseWriter, r *http.Request) {
 			if f.searchMis[id] > 0 {
 				f.searchMis[id]--
 				continue
+			}
+			if f.searchNoCF {
+				short := map[string]any{}
+				for k, v := range tk {
+					if k != "cf" {
+						short[k] = v
+					}
+				}
+				tk = short
 			}
 			out = append(out, tk)
 		}
@@ -542,5 +554,24 @@ func TestSubjectTagCreateNamesItsChannel(t *testing.T) {
 	}
 	if _, found, err := a.Find(context.Background(), in); !found || err != nil {
 		t.Fatalf("find after our own create: %v %v", found, err)
+	}
+}
+
+// A search hit that does not show its custom fields is read by id before
+// it is judged: our own ticket is never missed for want of its cf in the
+// search answer, and a ticket read without our reference is still not ours.
+func TestSearchHitWithoutCustomFieldsIsReadByID(t *testing.T) {
+	f := newFakeDesk(t)
+	f.searchNoCF = true
+	a := newAdapter(t, f, nil)
+	in := intent(key1, ActCreate, createArgs)
+	if _, err := a.Send(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := a.Find(context.Background(), in); !found || err != nil {
+		t.Fatalf("find after our own create: %v %v", found, err)
+	}
+	if v, _ := a.ReadBack(context.Background(), in, adapters.Reply{}); v.State != adapters.StateApplied {
+		t.Fatalf("read-back by search: %+v", v)
 	}
 }

@@ -315,7 +315,20 @@ func (a *Adapter) search(ctx context.Context, r string) ([]map[string]any, error
 	list, _ := body["data"].([]any)
 	var out []map[string]any
 	for _, x := range list {
-		if tk, ok := x.(map[string]any); ok && a.carriesRef(tk, r) {
+		tk, ok := x.(map[string]any)
+		if !ok {
+			continue
+		}
+		if _, has := tk["cf"].(map[string]any); a.cfg.RefMode == RefCustomField && !has && str(tk, "id") != "" {
+			// The search answer does not show the custom fields: read the
+			// ticket itself rather than miss our own (a second create).
+			full, _, err := a.get(ctx, str(tk, "id"))
+			if err != nil {
+				return nil, err
+			}
+			tk = full
+		}
+		if a.carriesRef(tk, r) {
 			out = append(out, tk)
 		}
 	}

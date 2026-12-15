@@ -51,9 +51,15 @@ Useful commands:
 
 ```
 go run ./cmd/cfoil check extensions/onboarding    # package admission check (REFUSED / PASS + certificate)
+go run ./cmd/cfoil drills                         # every edge-case drill on the stand-ins: case, journey, pass/fail, evidence
+go run ./cmd/cfoil faults                         # fault-injection duplicate counts per adapter, with the method
+go run ./cmd/cfoil metrics                        # drills + faults + metric scenarios -> docs/METRICS.md
 go run ./cmd/verify-audit -dir export             # offline audit: 10 checks, no network, no database
-go test ./...                                     # targeted tests: hashes, ledger, clocks, checker
+go test ./...                                     # all tests, offline
 ```
+
+All three proof commands run offline on the stand-ins and httptest doubles; no account,
+key or network is needed. Adding a workflow or a system: [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md).
 
 ## Why this design (the problem behind the problem)
 
@@ -77,9 +83,9 @@ closes **only on evidence at its declared level**:
 A success reply cannot close a clock. An agent's message cannot. A timeout cannot. And the
 kill switch cannot — pausing agents never silently extends a legal deadline.
 
-## The exit journey (19 steps, 2 reserved decisions)
+## The exit journey (Round 1 shape: 19 steps, 2 reserved decisions)
 
-Agents and rules run 15 of the 19 steps; a named manager accepts the resignation and fixes
+In Round 1, agents and rules ran 15 of the 19 steps (Round 2's `exits` 2.0.0 has 27; measured depth in [docs/METRICS.md](docs/METRICS.md)); a named manager accepts the resignation and fixes
 the release date (RSV-1), a payroll approver signs off and releases the settlement
 (RSV-6), the manager confirms handover, and the leaver may fill the exit survey. The
 journey ships as a data package ([extensions/exits/package.json](extensions/exits/package.json));
@@ -110,7 +116,7 @@ hash check and is refused with a receipt.
   it RUNS: HR opens a real onboarding case from a signed offer (People → Start
   onboarding) or the HRIS opens one for a pending joiner, a default kit comes from the
   kit rules for HR Ops to confirm, and the provisioning effects walk the same warrant
-  path to `attributed`. Two journeys, one kernel, zero core files changed.
+  path to `attributed`. One kernel for every journey; a new package changes no core file.
 - **Reserved list as configuration.** The brief's six reserved decisions are a floor HR
   can add to but never remove ([policy/reserved.json](policy/reserved.json)).
 - **Canaries.** Seven probes re-test the guards on demand — a forged mandate, a tampered
@@ -174,25 +180,72 @@ acknowledgement (default `claude-haiku-4-5` via `CFOIL_MODEL`), without the agen
 POSH/grievance text is routed only, sealed, and never reaches a model or the receipts
 (a hash stands in).
 
-## Integrations (Round 2)
+## Round 2: the journeys, and what each one touches
 
-- **Bindings.** [integrations/bindings.json](integrations/bindings.json) maps each action
-  family (itsm, directory, cards, payroll, canary) to an adapter. Today every family is
-  bound to `standin`; pointing a family at a real system is a bindings change, not a code
-  change in the engine.
-- **Contracts.** Each adapter declares a contract in `integrations/contracts/` (actions,
-  write and identity fields, idempotency, read-back, evidence). The kernel refuses to
-  start when a binding names an adapter that is not registered, and `cfoil check`
-  checks a package's actions against the bindings.
-- **Stand-in vs real.** Darwinbox is TBO's system of record for people. Here it is a
-  stand-in served by `cfoil mocks` at `/darwinbox/` (POST, `api_key` header, errors as
-  `{"status":0}` inside HTTP 200, as Darwinbox's public docs describe; `/api/demo/*` and
-  `/_standin/quality` exist only in the stand-in). `cfoil serve` polls its delta feed
-  (every 5 minutes; 30 seconds under `demo`); each change becomes an event with a stable
-  key, so a re-delivered change is not ingested twice. A burst of more than 25 events is
-  held; HR Ops or HR admin releases it from the In doubt page, and the release is receipted
-  under their name. The poller's cursor follows the server's `updated_at`
-  and does not move when a poll fails.
+| Journey | Package | What it does | Reserved decision |
+|---|---|---|---|
+| A · joiner readiness | `onboarding` 2.2.0 (18 steps) | from the HRIS joiner record: kit rule, laptop ticket, disabled account, seat and access-card row in Admin's sheet, welcome mail, day-1 check, account enabled on the joining date; a DOJ change re-plans, a withdrawal unwinds | none (no decision is taken for a person) |
+| B · offer e-signature | `offers` 1.3.0 (8 steps) | an approved offer becomes an envelope; signing, decline, expiry, void and correction are read back from the e-signature service and written to the HRIS record | RSV-2 (HR Admin): extend, modify or withdraw an offer |
+| C · milestones | `milestones` 1.0.0 | birthdays and work anniversaries: one mail per person, a Teams digest, opt-outs, HR-approved greeting templates | none |
+| D · exit | `exits` 2.0.0 (27 steps) | resignation to full-and-final: notice and LWD, clearance, ticket and card revoke, account disable at the LWD cut-off, F&F staged and released to payroll | RSV-1 (manager): accept, and fix the release date |
+| change control | rule editor | HR edits a rule set or adds a package (the probation reminder) as data; a second person confirms the exact hash with their PIN; rollback the same way | two people, never the maker |
+
+### Stand-in or real, per system
+
+Every family is bound to a stand-in today ([integrations/bindings.json](integrations/bindings.json)).
+The real adapters are built and tested against httptest doubles copied from each vendor's
+public API documentation; none has run against a real account yet.
+
+| Family | System | Today | Real adapter |
+|---|---|---|---|
+| hris | Darwinbox | stand-in (`/darwinbox/`, public docs only) | none: TBO's Darwinbox is not reachable from here |
+| itsm | Zoho Desk | stand-in | `zoho_desk`, built, not bound |
+| directory | Microsoft Entra ID (Graph users) | stand-in | `entra`, built, not bound |
+| mail | Outlook (Graph sendMail) | stand-in | `outlook`, built, not bound |
+| chat | Microsoft Teams (Graph channel messages) | stand-in | `teams`, built, not bound |
+| cards | Admin's Excel sheet on SharePoint (Graph workbook table) | stand-in | `admin_excel`, built, not bound |
+| esign | DocuSign eSignature | stand-in (`esign_standin`) | `docusign`, built, not bound |
+| payroll | MYND | stand-in only (`mynd_payroll`) | none: MYND has published no API |
+
+The switch is manual and visible: [integrations/bindings.real.example.json](integrations/bindings.real.example.json)
+says how, after the sandbox spikes pass ([docs/superpowers/notes/2026-12-16-spikes.md](docs/superpowers/notes/2026-12-16-spikes.md)).
+The kernel refuses to start if a binding names an adapter that is not registered; there is
+no fallback to a stand-in. Every effect receipt and the `/adapters` page say which mode
+each family runs in.
+
+**Phase 0 accounts still pending** (so the spikes have not run): the DocuSign developer
+account, Zoho Desk free (India data centre), the Microsoft 365 tenant with its Entra app
+and Teams channel (also hosting the Admin workbook on SharePoint), and the Render
+environment values. Until they exist, nothing here has touched a real tenant.
+
+### Drills and metrics
+
+- `cfoil drills` runs every case of the edge-case register (spec §8: A1–A11, B1–B11,
+  C1–C14, D1–D13, F1–F11, G1–G6, I1–I13 and the canaries) and prints case, journey, what it
+  proves, pass/fail and evidence (receipts, intents by state). I10 has no drill yet and is
+  listed as such.
+- `cfoil faults` runs each adapter, the stand-ins and the real adapters against their
+  doubles, 20 times per fault mode (reply dropped after send, timeout before send, 2xx with
+  nothing sent, slow read-back) and counts duplicates created and lying replies caught,
+  next to a control with no Find and no read-back.
+- `cfoil metrics` writes [docs/METRICS.md](docs/METRICS.md): automation depth, human
+  touches, model spend and external writes per completed workflow, time to ready, the fault
+  counts, a consistency run (10 inputs × 20 runs) and the resignation-intent precision and
+  recall. Every figure carries its method and inputs; all inputs are synthetic.
+
+### Other Round 2 details
+
+- **Darwinbox stand-in.** Served by `cfoil mocks` at `/darwinbox/` (POST, `api_key` header,
+  errors as `{"status":0}` inside HTTP 200, as Darwinbox's public docs describe;
+  `/api/demo/*` and `/_standin/quality` exist only in the stand-in). `cfoil serve` polls its
+  delta feed (every 5 minutes; 30 seconds under `demo`); each change becomes an event with
+  a stable key, so a re-delivered change is not ingested twice. A burst of more than 25
+  events is held until HR Ops or HR Admin releases it from the In doubt page, under their
+  name. The cursor follows the server's `updated_at` and does not move when a poll fails.
+- **Contracts.** Each adapter declares its actions, write and identity fields, idempotency,
+  read-back and evidence in `integrations/contracts/`; an argument outside the contract is
+  refused before the ledger, and `cfoil check` checks a package's actions against the
+  bindings.
 - **Demo clock.** `CFOIL_DEMO_DATE` (yyyy-mm-dd) sets "today" for the rules; otherwise
   it is today in IST.
 - **Data file policy.** TBO's HR workbook is never committed or copied into this
@@ -205,8 +258,8 @@ POSH/grievance text is routed only, sealed, and never reaches a model or the rec
 
 This is a hackathon prototype on synthetic data. Honestly separated:
 
-**Working in this repository** — both journeys end to end on the stand-ins: the 19-step
-exit and the 16-step onboarding (opened from a signed offer after two-person activation);
+**Working in this repository** — journeys A–D end to end on the stand-ins (above), with
+change control; the real adapters built and tested against vendor-shaped doubles;
 mandates bound to canonical request hashes with refusal on mismatch, browsable in a
 mandates registry; the intent ledger with crash-safe claims; read-back with three
 evidence levels; the in-doubt queue with model-drafted investigation summaries; clocks
@@ -225,6 +278,8 @@ is replaced by a tick loop + ledger reconciliation; TargetSys stand-ins are ours
 mock APIs are not published yet**, and when they are, the dispatcher points at them;
 laptop-return tracking, PF/ESI, multi-entity and multi-tenant are out of scope; statutory
 rules are demo fixtures flagged `needs_legal_confirmation` — not legal advice.
+
+**Measured here** — [docs/METRICS.md](docs/METRICS.md), regenerated by `cfoil metrics`.
 
 **Measured elsewhere, not here** — our design spikes (separate from this repo, 17 Nov):
 read-back caught 82 of 82 false "created" replies (control: 0 of 82); 0 duplicate creates
@@ -251,6 +306,7 @@ We never claim "exactly once", "tamper-proof", "guaranteed" or "first".
 
 ```
 cmd/cfoil            the binary: demo | serve | signer | mocks | check | verify | hris-check
+                     | drills | faults | metrics
 cmd/cfoil-signer     the signer as its own binary        cmd/cfoil-mocks   the stand-ins
 cmd/verify-audit     the offline verifier
 internal/core        canonical JSON + hashing, JSONL stores, receipt chain, intent ledger
@@ -262,7 +318,11 @@ internal/mocksrv     TargetSys stand-ins with lie modes
 internal/hris        Darwinbox stand-in: xlsx reader, parsing, quality report, API
 internal/intake      HRIS events, stable keys, case IDs, poller + circuit breaker
 internal/signersrv   the key-holding process              internal/audit    the 10 checks
-extensions/          exits (19 steps) + onboarding (16, ships inactive)
+internal/adapters    one adapter per system (stand-ins and real), contracts, bindings,
+                     the fault injector and the fault-count harness, the sandbox spikes
+internal/proof       cfoil drills / faults / metrics: runs the tests and reads their evidence
+integrations/        bindings.json, contracts/ (loaded), contracts.real/ (built, not loaded)
+extensions/          exits, onboarding, offers, milestones (packages as data)
 policy/ rules/       reserved floor; cited rule pack, users, synthetic employees
 ```
 

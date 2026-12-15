@@ -204,6 +204,18 @@ func (d *realDeps) m365Token(hc *http.Client) (*oauth.Manager, error) {
 	return m, nil
 }
 
+// BuildRealAdapter builds one real adapter from its contract in
+// integrations/contracts.real and the environment, outside any registry
+// (for one-off commands such as cfoil seed-entra). Nothing is bound.
+func BuildRealAdapter(cfg Config, name string) (adapters.Adapter, error) {
+	c, err := adapters.LoadContract(filepath.Join(integrationsDir(cfg), "contracts.real", name+".json"))
+	if err != nil {
+		return nil, err
+	}
+	d := &realDeps{cfg: cfg, allowed: func(string) bool { return false }}
+	return d.build(c)
+}
+
 // M365Scopes are the delegated scopes of the service user's sign-in:
 // Teams channel posts and reads, and the Admin sheet. CFOIL_M365_SCOPES
 // replaces the default (for example to add Files.ReadWrite.All when the

@@ -69,6 +69,8 @@ func main() {
 		err = personasMain(args)
 	case "auth":
 		err = authMain(args)
+	case "seed-entra":
+		err = seedEntraMain(args)
 	case "version":
 		fmt.Println("counterfoil 0.1.0 (prototype)")
 	default:
@@ -91,7 +93,9 @@ func usage() {
   cfoil verify  -dir export     offline audit verifier
   cfoil hris-check [xlsx]       HRIS workbook summary (default $CFOIL_HRIS_XLSX)
   cfoil personas [xlsx]         suggest rules/personas.json from the workbook (IDs only)
-  cfoil auth m365 [-env .env]   sign the service user in (device code); refresh token to .env only`)
+  cfoil auth m365 [-env .env]   sign the service user in (device code); refresh token to .env only
+  cfoil seed-entra [-apply] [-active N] [xlsx]
+                                test accounts for people on notice + N active (dry run unless -apply)`)
 }
 
 func repoRoot() string {

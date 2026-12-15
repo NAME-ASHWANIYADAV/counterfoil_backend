@@ -597,3 +597,21 @@ func TestRowAddAnswering5xxIsNotResent(t *testing.T) {
 		}
 	}
 }
+
+// A table longer than the pages read is an error, never a partial table
+// in which Find misses our own row.
+func TestTooManyPagesIsAnError(t *testing.T) {
+	f := newFake(t)
+	ad := newAdapter(t, f)
+	for i := 0; i < 60; i++ {
+		f.rows = append(f.rows, []any{fmt.Sprintf("r%02d", i), "Issue", "1", "x", "", "", "", "", "Open", "", nil, nil, nil, nil, nil, nil, nil})
+	}
+	f.pageSize = 1
+	in := issue("59729")
+	if _, found, err := ad.Find(ctx, in); err == nil {
+		t.Fatalf("find over a truncated table: found = %v, no error", found)
+	}
+	if _, err := ad.Send(ctx, in); err == nil || f.adds != 0 {
+		t.Fatalf("send over a truncated table: err = %v, adds = %d", err, f.adds)
+	}
+}

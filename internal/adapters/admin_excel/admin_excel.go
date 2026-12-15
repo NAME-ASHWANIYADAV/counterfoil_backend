@@ -407,6 +407,10 @@ func (a *Adapter) read(ctx context.Context) (table, error) {
 			next = strings.TrimPrefix(nl, a.cfg.Base+wb)
 		}
 	}
+	if next != "" {
+		// A partial table could hide our own row from Find: refuse it.
+		return table{}, a.fail(errors.New("admin_excel: the table has more pages than are read; nothing was matched"))
+	}
 	return tb, nil
 }
 

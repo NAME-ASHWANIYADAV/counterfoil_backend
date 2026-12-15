@@ -224,6 +224,23 @@ func TestCanaryLyingReplyHeld(t *testing.T) {
 	t.Fatal("canary C6 did not run")
 }
 
+// All seven canaries are held on the stand-ins, each with a receipt.
+func TestCanariesAllSevenHeld(t *testing.T) {
+	a, _ := newTestApp(t)
+	res := a.RunCanaries("test")
+	if len(res) != 7 {
+		t.Fatalf("canaries run = %d, want 7", len(res))
+	}
+	for _, r := range res {
+		if !r.Held {
+			t.Errorf("canary %s not held: %s", r.ID, r.Note)
+		}
+	}
+	if n := len(a.CanaryResults()); n != 7 {
+		t.Fatalf("canary results recorded = %d, want 7", n)
+	}
+}
+
 func mustCase(t *testing.T, a *App, id string) *core.Case {
 	t.Helper()
 	c, ok := a.Case(id)

@@ -110,6 +110,7 @@ func TestA2WithdrawalCompensatesEachWithReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = b.Close() })
+	drillEvidence(t, b)
 	b.ReconcilePending()
 	b.Tick()
 	if n := len(b.ledger.All()); n != len(a.ledger.All()) {

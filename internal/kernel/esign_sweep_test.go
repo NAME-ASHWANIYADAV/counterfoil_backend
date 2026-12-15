@@ -104,6 +104,7 @@ func TestSweepTimingSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = b.Close() })
+	drillEvidence(t, b)
 	b.Tick()
 	if got := e.reads(t, env); got != 1 {
 		t.Fatalf("restart polled early: reads = %d, want 1", got)
@@ -239,6 +240,7 @@ func TestWebhookReadBudgetSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = b.Close() })
+	drillEvidence(t, b)
 	b.Tick()
 	if got := e.reads(t, env); got != 1 {
 		t.Fatalf("restart polled early: reads = %d, want 1", got)

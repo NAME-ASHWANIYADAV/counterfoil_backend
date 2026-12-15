@@ -8,6 +8,7 @@
 //	cfoil verify -dir <d>   the offline audit verifier
 //	cfoil hris-check <xlsx> data-quality summary of an HRIS workbook
 //	cfoil auth m365         device code sign-in of the Microsoft 365 service user
+//	cfoil drills            every drill on the stand-ins, as a table
 //
 // cmd/cfoil-signer, cmd/cfoil-mocks and cmd/verify-audit are thin wrappers
 // over the same roles, for running them as visibly separate binaries.
@@ -71,6 +72,8 @@ func main() {
 		err = authMain(args)
 	case "seed-entra":
 		err = seedEntraMain(args)
+	case "drills":
+		err = drillsMain(args)
 	case "version":
 		fmt.Println("counterfoil 0.1.0 (prototype)")
 	default:
@@ -95,7 +98,8 @@ func usage() {
   cfoil personas [xlsx]         suggest rules/personas.json from the workbook (IDs only)
   cfoil auth m365 [-env .env]   sign the service user in (device code); refresh token to .env only
   cfoil seed-entra [-apply] [-active N] [xlsx]
-                                test accounts for people on notice + N active (dry run unless -apply)`)
+                                test accounts for people on notice + N active (dry run unless -apply)
+  cfoil drills  [-md file]      run every drill on the stand-ins and print the table`)
 }
 
 func repoRoot() string {

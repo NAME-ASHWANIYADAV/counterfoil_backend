@@ -251,6 +251,7 @@ func TestJoinerRestartKeepsCaseAndTimers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = b.Close() })
+	drillEvidence(t, b)
 	b.Tick()
 	if n := countAction(b, "case.opened"); n != 1 {
 		t.Fatalf("case.opened = %d after restart", n)

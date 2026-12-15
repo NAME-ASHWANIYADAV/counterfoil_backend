@@ -2,10 +2,13 @@ package kernel
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,7 +54,32 @@ func newTestApp(t *testing.T, opts ...func(*Config)) (*App, *httptest.Server) {
 	// Release the open log files before TempDir removal (Windows refuses
 	// to delete open files). Cleanups run last-in-first-out.
 	t.Cleanup(func() { _ = a.Close() })
+	drillEvidence(t, a)
 	return a, srv
+}
+
+// drillEvidence logs, when the test ends and before the kernel closes,
+// what the drill left behind: the receipt count and the intents by state.
+// cfoil drills reads the line back (internal/proof).
+func drillEvidence(t *testing.T, a *App) {
+	t.Helper()
+	t.Cleanup(func() {
+		seq, _ := a.Chain().Head()
+		states := map[string]int{}
+		for _, in := range a.Ledger().All() {
+			states[string(in.State)]++
+		}
+		keys := make([]string, 0, len(states))
+		for k := range states {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			parts = append(parts, fmt.Sprintf("%s:%d", k, states[k]))
+		}
+		t.Logf("cfoil-evidence in_doubt_open=%d intents=%s receipts=%d", len(a.InDoubt(true)), strings.Join(parts, ","), seq)
+	})
 }
 
 // exitsFields is every argument the exits asset_ticket step sends.
@@ -103,6 +131,7 @@ func newFakeApp(t *testing.T, reg *adapters.Registry, dataDir string) *App {
 		t.Fatalf("kernel.New: %v", err)
 	}
 	t.Cleanup(func() { _ = a.Close() })
+	drillEvidence(t, a)
 	return a
 }
 

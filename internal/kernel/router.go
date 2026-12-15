@@ -66,7 +66,8 @@ func (r *Router) ModelName() string {
 // Q&A (or the agent), not to the intake card.
 func (r *Router) ParseIntake(text string) (isResignation bool, requestedLWD string) {
 	lt := strings.ToLower(strings.TrimSpace(text))
-	if !containsAny(lt, []string{"resign", "quit", "leaving", "notice", "last working day", "put down my papers"}) {
+	if !containsAny(lt, []string{"resign", "quit", "leaving", "notice", "last working day", "last day",
+		"put down my papers", "putting down my papers", "put in my papers", "putting in my papers"}) {
 		return false, ""
 	}
 	if strings.HasSuffix(lt, "?") || containsPrefix(lt, []string{"what", "how", "when", "why", "where", "which", "who",
@@ -95,12 +96,15 @@ func containsPrefix(s string, prefixes []string) bool {
 	return false
 }
 
+// candidateDates returns every run of one to three words, trimmed of
+// surrounding punctuation. Commas inside a run are kept, so "January 22,
+// 2027" stays whole for the "January 2, 2006" layout.
 func candidateDates(text string) []string {
-	words := strings.Fields(strings.NewReplacer(",", " ", ".", " ").Replace(text))
+	words := strings.Fields(strings.ReplaceAll(text, ".", " "))
 	var out []string
 	for i := range words {
 		for n := 1; n <= 3 && i+n <= len(words); n++ {
-			out = append(out, strings.Join(words[i:i+n], " "))
+			out = append(out, strings.Trim(strings.Join(words[i:i+n], " "), ",;:()"))
 		}
 	}
 	return out

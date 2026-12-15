@@ -195,3 +195,28 @@ func TestParseIntakeQuestionsAreNotTenders(t *testing.T) {
 		}
 	}
 }
+
+// A US-style date keeps its comma ("January 22, 2027"), and "putting
+// down my papers" is a tender in Indian English, as is a "last day".
+func TestParseIntakeCommaDateAndPapers(t *testing.T) {
+	r := &Router{}
+	cases := []struct {
+		text string
+		res  bool
+		lwd  string
+	}{
+		{"I resign, my last working day is January 22, 2027.", true, "2027-01-22"},
+		{"I am resigning with effect from January 22, 2027", true, "2027-01-22"},
+		{"I'm putting down my papers today.", true, ""},
+		{"I am putting down my papers, last working day 8 Jan 2027.", true, "2027-01-08"},
+		{"I am serving notice from today", true, ""},
+		{"My last day will be 2027-01-29.", true, "2027-01-29"},
+		{"When is my last day?", false, ""},
+	}
+	for _, c := range cases {
+		got, lwd := r.ParseIntake(c.text)
+		if got != c.res || (c.lwd != "" && lwd != c.lwd) {
+			t.Errorf("%q: intake=%v lwd=%q, want %v %q", c.text, got, lwd, c.res, c.lwd)
+		}
+	}
+}

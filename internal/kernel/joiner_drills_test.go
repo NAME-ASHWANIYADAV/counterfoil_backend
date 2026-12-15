@@ -241,3 +241,58 @@ func TestF11LoginExpiredWaitsNothingLost(t *testing.T) {
 		t.Fatalf("seat_card_check = %s", st)
 	}
 }
+
+// I10: the joiner's ticket fails (the ITSM stand-in says created and
+// stores nothing) and the account is then created. They are independent
+// intents: the account stands, nothing is rolled back, and the failed
+// ticket is the case's one open in-doubt item.
+func TestI10AccountCreatedTicketFailedNoRollback(t *testing.T) {
+	f := &fakeHRIS{recs: map[string]hris.Associate{}}
+	a, srv := newJoinerApp(t, withHRIS(f))
+	t.Setenv("CFOIL_DEMO_DATE", "2026-12-14")
+	id := joinerFromHRIS(t, a, f, "79110", "B3", "Employee", "2026-12-24")
+	if code := mockPost(t, srv, "/admin/itsm/lie?on=1", nil); code >= 400 {
+		t.Fatalf("lie mode: %d", code)
+	}
+	confirmKit(t, a, id)
+	if st := stepStatus(a, id, "it_ticket"); st != core.StepInDoubt {
+		t.Fatalf("it_ticket = %s, want in doubt", st)
+	}
+	setToday(t, a, "2026-12-21") // T-3: the account is created
+	if st := stepStatus(a, id, "account"); st != core.StepDone {
+		t.Fatalf("account = %s, want done: a failed ticket must not hold the account", st)
+	}
+	acct := recordFor(t, srv, "directory/users", "79110")
+	if acct == nil || acct["status"] == "deleted" {
+		t.Fatalf("account = %+v, want it to stand", acct)
+	}
+	var ticket, account core.Intent
+	for _, x := range a.ledger.All() {
+		if x.CaseID != id {
+			continue
+		}
+		switch x.Action {
+		case "itsm.ticket.create":
+			ticket = x
+		case "directory.account.create":
+			account = x
+		case "directory.account.delete", "directory.account.disable", "itsm.ticket.cancel":
+			t.Fatalf("%s was sent: a success was rolled back", x.Action)
+		}
+	}
+	if ticket.Key == "" || account.Key == "" || ticket.Key == account.Key {
+		t.Fatalf("intents ticket=%q account=%q, want two independent intents", ticket.Key, account.Key)
+	}
+	if ticket.State != core.IntentInDoubt || account.State != core.IntentCommitted {
+		t.Fatalf("ticket = %s, account = %s", ticket.State, account.State)
+	}
+	var open []string
+	for _, it := range a.InDoubt(true) {
+		if it.CaseID == id && it.Open {
+			open = append(open, it.StepID)
+		}
+	}
+	if len(open) != 1 || open[0] != "it_ticket" {
+		t.Fatalf("open in-doubt items on %v, want only it_ticket", open)
+	}
+}

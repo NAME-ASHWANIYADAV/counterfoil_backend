@@ -46,6 +46,29 @@ type fakeWorkbook struct {
 	adds      int
 	afterList func() // runs after a rows list (Admin sorting meanwhile)
 	deletes   int
+	written   [][]any // the values as sent, before Excel reads them
+}
+
+// excelStore is what Excel does with written values: a string starting
+// with = + - @ is a formula unless it starts with the apostrophe text
+// marker, which is not part of the cell's value. A live formula is kept
+// as "FORMULA:" so a test can see it.
+func excelStore(vals []any) []any {
+	out := make([]any, len(vals))
+	for i, v := range vals {
+		s, ok := v.(string)
+		switch {
+		case !ok:
+			out[i] = v
+		case strings.HasPrefix(s, "'"):
+			out[i] = s[1:]
+		case s != "" && strings.ContainsRune("=+-@", rune(s[0])):
+			out[i] = "FORMULA:" + s
+		default:
+			out[i] = s
+		}
+	}
+	return out
 }
 
 func newFake(t *testing.T) *fakeWorkbook {
@@ -140,7 +163,8 @@ func newFake(t *testing.T) *fakeWorkbook {
 				return
 			}
 			f.adds++
-			f.rows = append(f.rows, b.Values[0])
+			f.written = append(f.written, b.Values[0])
+			f.rows = append(f.rows, excelStore(b.Values[0]))
 			answer(201, map[string]any{"index": len(f.rows) - 1, "values": b.Values})
 		case r.Method == "GET" && itemAtRe.MatchString(p):
 			var i int
@@ -161,7 +185,8 @@ func newFake(t *testing.T) *fakeWorkbook {
 				return
 			}
 			f.patches++
-			for c, v := range b.Values[0] {
+			f.written = append(f.written, b.Values[0])
+			for c, v := range excelStore(b.Values[0]) {
 				if v != nil { // null leaves the cell as it is
 					f.rows[i-2][c] = v
 				}
@@ -467,6 +492,52 @@ func TestRevokedSignIn(t *testing.T) {
 	}
 	if h := ad.Health(ctx); h.OK {
 		t.Fatalf("health = %+v", h)
+	}
+}
+
+// Values from HRIS or a candidate that start like a formula are written
+// as text (apostrophe marker), on a new row and on an update, and still
+// read back and match as written.
+func TestFormulaStartsAreWrittenAsText(t *testing.T) {
+	f := newFake(t)
+	ad := newAdapter(t, f)
+	in := issue("59729")
+	in.Args["name"] = `=HYPERLINK("http://x.example","y")`
+	in.Args["location"] = "+1"
+	in.Args["unit"] = "@SUM(A1)"
+	in.Args["request_note"] = "-2"
+	if _, err := ad.Send(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	ref := core.Short(in.Key)
+	for _, col := range []string{"Name", "Location", "Unit", "Request Note"} {
+		if v, _ := f.col(ref, col).(string); strings.HasPrefix(v, "FORMULA:") {
+			t.Errorf("%s became a live formula: %q", col, v)
+		}
+	}
+	if f.col(ref, "Name") != in.Args["name"] || f.written[0][3] != "'"+in.Args["name"].(string) {
+		t.Fatalf("name stored %v, sent %v", f.col(ref, "Name"), f.written[0][3])
+	}
+	if v, _ := ad.ReadBack(ctx, in, adapters.Reply{}); v.State != adapters.StateApplied {
+		t.Fatalf("readback = %+v", v)
+	}
+	if _, found, _ := ad.Find(ctx, in); !found {
+		t.Fatal("the row was not found by Ref")
+	}
+	up := update(in, "2027-01-11")
+	up.Args["request_note"] = "=1+1"
+	if _, err := ad.Send(ctx, up); err != nil {
+		t.Fatal(err)
+	}
+	if f.col(ref, "Request Note") != "=1+1" {
+		t.Fatalf("update stored %v", f.col(ref, "Request Note"))
+	}
+	if v, _ := ad.ReadBack(ctx, up, adapters.Reply{}); v.State != adapters.StateApplied {
+		t.Fatalf("update readback = %+v", v)
+	}
+	// A reader that returns the marker still matches the value as written.
+	if cell("name", "'+1") != "+1" {
+		t.Fatal("a returned text marker was not removed")
 	}
 }
 

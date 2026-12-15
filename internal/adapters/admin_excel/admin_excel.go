@@ -420,7 +420,7 @@ func cell(key string, v any) string {
 	case nil:
 		return ""
 	case string:
-		return x
+		return core.SheetUntext(x)
 	case bool:
 		return strconv.FormatBool(x)
 	case float64:
@@ -551,7 +551,7 @@ func (a *Adapter) Send(ctx context.Context, in core.Intent) (adapters.Reply, err
 				vals[i] = ref
 			case ours[k]:
 				if v, ok := w[k]; ok {
-					vals[i] = v
+					vals[i] = core.SheetText(v)
 				}
 			}
 		}
@@ -590,7 +590,7 @@ func (a *Adapter) Send(ctx context.Context, in core.Intent) (adapters.Reply, err
 	vals := make([]any, len(tb.headers))
 	for i, k := range tb.headers {
 		if v, ok := w[k]; ok && ours[k] {
-			vals[i] = v
+			vals[i] = core.SheetText(v)
 		}
 	}
 	p := "/worksheets/" + url.PathEscape(sheet) + "/range(address='" + url.PathEscape(cells) + "')"

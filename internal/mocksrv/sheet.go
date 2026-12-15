@@ -1,6 +1,7 @@
 package mocksrv
 
 import (
+	"counterfoil/internal/core"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -92,7 +93,7 @@ func (s *Server) sheetCreate(w http.ResponseWriter, r *http.Request) {
 	svc := s.services["sheet"]
 	if key != "" {
 		if id, ok := svc.Seen[key]; ok {
-			jsonOut(w, 200, svc.Records[id])
+			jsonOut(w, 200, readView(svc.Records[id]))
 			return
 		}
 	}
@@ -102,7 +103,7 @@ func (s *Server) sheetCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, c := range CounterfoilColumns {
 		if v, ok := b[c]; ok && c != "ref" {
-			rec[c] = v
+			rec[c] = asText(v)
 		}
 	}
 	if svc.Lie {
@@ -114,7 +115,29 @@ func (s *Server) sheetCreate(w http.ResponseWriter, r *http.Request) {
 		svc.Seen[key] = rec["id"].(string)
 	}
 	s.save()
-	jsonOut(w, 201, rec)
+	jsonOut(w, 201, readView(rec))
+}
+
+// asText stores a value as the real workbook does: one that would start a
+// formula keeps Excel's apostrophe text marker (core.SheetText).
+func asText(v any) any {
+	if s, ok := v.(string); ok {
+		return core.SheetText(s)
+	}
+	return v
+}
+
+// readView is a row as the workbook API reads it: the text marker is not
+// part of a cell's value.
+func readView(rec Record) Record {
+	out := Record{}
+	for k, v := range rec {
+		if s, ok := v.(string); ok {
+			v = core.SheetUntext(s)
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // sheetUpdate changes Counterfoil's columns of the row whose Ref is given
@@ -149,13 +172,13 @@ func (s *Server) sheetUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, c := range CounterfoilColumns {
 		if v, ok := b[c]; ok && c != "ref" && c != "employee_id" {
-			rec[c] = v
+			rec[c] = asText(v)
 		}
 	}
 	rec["last_action_ref"] = r.Header.Get("X-Client-Ref")
 	rec["updated"] = time.Now().UTC()
 	s.save()
-	jsonOut(w, 200, rec)
+	jsonOut(w, 200, readView(rec))
 }
 
 // sheetList lists rows whose Ref (or last update reference) is client_ref;
@@ -172,7 +195,7 @@ func (s *Server) sheetList(w http.ResponseWriter, r *http.Request) {
 		if ref != "" && rec["ref"] != ref && rec["last_action_ref"] != ref {
 			continue
 		}
-		out = append(out, rec)
+		out = append(out, readView(rec))
 	}
 	sort.Slice(out, func(i, j int) bool { return fmt.Sprint(out[i]["id"]) < fmt.Sprint(out[j]["id"]) })
 	jsonOut(w, 200, out)
@@ -185,7 +208,7 @@ func (s *Server) sheetGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rec, ok := s.services["sheet"].Records[r.PathValue("id")]; ok {
-		jsonOut(w, 200, rec)
+		jsonOut(w, 200, readView(rec))
 		return
 	}
 	jsonOut(w, 404, Record{"error": "not found"})
@@ -196,7 +219,7 @@ func (s *Server) sheetDone(w http.ResponseWriter, r *http.Request, form bool, co
 		http.Redirect(w, r, "/#sheet", http.StatusSeeOther)
 		return
 	}
-	jsonOut(w, code, v)
+	jsonOut(w, code, readView(v))
 }
 
 // sheetEdit is a person editing cells of one row: any column, as in Excel.

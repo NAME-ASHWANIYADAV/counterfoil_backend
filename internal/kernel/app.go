@@ -158,6 +158,10 @@ type App struct {
 	esignSwept  time.Time            // last sweep (rebuilt from esign.sweep receipts)
 	esignRead   map[string]time.Time // last read per envelope id (rebuilt from esign.envelope.read)
 
+	// beforeDecideLock, when set (tests only), runs in DecideApproval after
+	// its first checks and before it takes workMu.
+	beforeDecideLock func()
+
 	milestones atomic.Pointer[MilestoneRules] // rules/milestones.json; nil if absent
 	roster     HRISRoster                     // the whole HRIS roster; nil when the HRIS source cannot list it
 	msMu       sync.Mutex                     // one milestone run at a time

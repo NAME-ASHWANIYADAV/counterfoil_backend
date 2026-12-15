@@ -644,6 +644,9 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 	// An offer change is checked, and a corrected address put on file,
 	// before anything records the grant; if the grant then cannot be
 	// recorded, it is unwound.
+	if a.beforeDecideLock != nil {
+		a.beforeDecideLock()
+	}
 	var undo func()
 	if approve {
 		var err error
@@ -655,13 +658,32 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 	if approve {
 		status = core.ApprovalGranted
 	}
-	if err := a.emit(core.Receipt{
+	// The decision is recorded under workMu, which every reassignment
+	// (leaver sweep, delegation, reporting-line change) also holds: the
+	// approver is checked again once it is held, so a decision that moved
+	// while this one was being made is not decided by its old approver.
+	a.workMu.Lock()
+	cur, ok := a.Approval(approvalID)
+	if !ok || cur.Status != core.ApprovalOpen || cur.ApproverID != userID {
+		a.workMu.Unlock()
+		why := "the decision was decided or withdrawn meanwhile"
+		if ok && cur.Status == core.ApprovalOpen {
+			why = "the decision moved to " + a.userName(cur.ApproverID) + " meanwhile"
+		}
+		if undo != nil {
+			a.unwindGrant(ap, undo, "not granted: "+why)
+		}
+		return fmt.Errorf("REFUSED: %s; only the named approver may decide it", why)
+	}
+	err := a.emit(core.Receipt{
 		CaseID: ap.CaseID, StepID: ap.StepID, Action: "approval.decided", ActorType: "human",
 		ActorID: userID,
 		Data: map[string]any{"approval_id": ap.ID, "status": string(status),
 			"request": req, "request_hash": core.MustHashCanon(req), "reason": reason,
 			"re_auth": "demo-pin (stand-in for IdP re-login, nonce = request hash)"},
-	}); err != nil {
+	})
+	a.workMu.Unlock()
+	if err != nil {
 		if undo != nil {
 			a.unwindGrant(ap, undo, "the grant could not be recorded: "+err.Error())
 		}

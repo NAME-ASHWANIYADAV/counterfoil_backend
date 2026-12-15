@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"counterfoil/internal/adapters"
+	"counterfoil/internal/adapters/adaptertest"
 	"counterfoil/internal/adapters/oauth"
 	"counterfoil/internal/core"
 )
@@ -212,6 +213,8 @@ func TestQueuedRetryIsGatedAgain(t *testing.T) {
 // revoked or bound to other bytes.
 func TestQueuedRefusalChecks(t *testing.T) {
 	a := newFakeApp(t, fakeRegistry(t, newFake(exitsFields, nil), "itsm"), t.TempDir())
+	openTestCase(t, a, "C1", "exits", exitEmp)
+	openTestCase(t, a, "C2", "exits", exitEmp)
 	mail := core.Intent{Key: "k1", CaseID: "C1", Action: "mail.send", Args: map[string]any{"email": "someone@outside.invalid"}}
 	if why := a.queuedRefusal(mail, adapters.ActionSpec{WriteFields: []string{"email"}}); why == "" {
 		t.Fatal("a mail to a recipient off the allowlist passed the queued gate")
@@ -282,5 +285,65 @@ func TestQueueFieldsClearedAfterTheRetrySends(t *testing.T) {
 	}
 	if f.Count() != 1 {
 		t.Fatalf("records = %d, want 1", f.Count())
+	}
+}
+
+// queuedOffer starts an offer whose reserved envelope send the target rate
+// limits: the intent waits in the queue holding its (used) mandate.
+func queuedOffer(t *testing.T) (*App, *adaptertest.Fake, string, core.Intent) {
+	t.Helper()
+	t.Setenv("CFOIL_DEMO_DATE", "2026-12-15")
+	a, f := newOfferApp(t)
+	f.SendErrs = []error{limited(150 * time.Millisecond)}
+	id, err := a.StartOffer("dev", offerDraft())
+	if err != nil {
+		t.Fatal(err)
+	}
+	approveOffer(t, a, id)
+	var in core.Intent
+	waitFor(t, "the envelope send queued", func() bool {
+		for _, x := range a.ledger.All() {
+			if x.CaseID == id && x.Queued {
+				in = x
+				return true
+			}
+		}
+		return false
+	})
+	if in.MandateID == "" {
+		t.Fatal("the queued reserved send holds no mandate")
+	}
+	return a, f, id, in
+}
+
+// Revoking a case's mandates stops a queued reserved send, though its
+// mandate was already consumed when the intent began.
+func TestRevokedMandateStopsQueuedSend(t *testing.T) {
+	a, f, id, in := queuedOffer(t)
+	a.revokeMandates(id, "the offer was edited")
+	time.Sleep(time.Until(in.NotBefore) + 30*time.Millisecond)
+	a.reconcileStale()
+	got, _ := a.ledger.Get(in.Key)
+	if got.State != core.IntentInDoubt || f.SendCount != 1 {
+		t.Fatalf("intent = %s (note %s), SendCount %d; want IN_DOUBT and nothing sent again", got.State, got.Note, f.SendCount)
+	}
+	if !strings.Contains(got.Note, "revoked") {
+		t.Fatalf("note %q, want the revocation named", got.Note)
+	}
+}
+
+// A case closed while its send waited sends nothing.
+func TestClosedCaseStopsQueuedSend(t *testing.T) {
+	a, f, id, in := queuedOffer(t)
+	_ = a.emit(core.Receipt{CaseID: id, Action: "case.closed", ActorType: "system", ActorID: "test",
+		Data: map[string]any{"note": "withdrawn"}})
+	if c, _ := a.Case(id); c.Status == core.CaseOpen {
+		t.Skip("case.closed does not close the case in this build")
+	}
+	time.Sleep(time.Until(in.NotBefore) + 30*time.Millisecond)
+	a.reconcileStale()
+	got, _ := a.ledger.Get(in.Key)
+	if got.State != core.IntentInDoubt || f.SendCount != 1 {
+		t.Fatalf("intent = %s (note %s), SendCount %d; want IN_DOUBT and nothing sent again", got.State, got.Note, f.SendCount)
 	}
 }

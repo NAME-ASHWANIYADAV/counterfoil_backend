@@ -331,10 +331,18 @@ func (a *App) offerEmail(caseID string) string {
 // revokeMandates makes every unused mandate on a case unusable, with a
 // receipt each.
 func (a *App) revokeMandates(caseID, reason string) {
+	// A used mandate still held by a queued (rate-limited) intent is
+	// revoked too: that send has not happened yet.
+	held := map[string]bool{}
+	for _, in := range a.ledger.Pending() {
+		if in.CaseID == caseID && in.Queued && in.MandateID != "" {
+			held[in.MandateID] = true
+		}
+	}
 	a.mu.Lock()
 	var ids []string
 	for _, m := range a.mandates {
-		if m.CaseID == caseID && m.UsedAt.IsZero() {
+		if m.CaseID == caseID && m.RevokedAt.IsZero() && (m.UsedAt.IsZero() || held[m.ID]) {
 			ids = append(ids, m.ID)
 		}
 	}

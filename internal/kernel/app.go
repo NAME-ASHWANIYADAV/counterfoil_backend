@@ -594,7 +594,12 @@ func (a *App) apply(r core.Receipt) {
 		}
 	case "mandate.used", "mandate.revoked":
 		if m := a.mandates[str(d, "mandate_id")]; m != nil {
-			m.UsedAt = r.TS
+			if m.UsedAt.IsZero() {
+				m.UsedAt = r.TS
+			}
+			if r.Action == "mandate.revoked" {
+				m.RevokedAt = r.TS
+			}
 		}
 	case "indoubt.opened":
 		it, ok := asJSON[core.InDoubtItem](d["item"])

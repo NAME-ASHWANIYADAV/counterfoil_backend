@@ -145,6 +145,9 @@ type Mandate struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 	SingleUse   bool      `json:"single_use"`
 	UsedAt      time.Time `json:"used_at,omitempty"`
+	// RevokedAt is set by a mandate.revoked receipt, used or not: a
+	// queued send still holding a used mandate is stopped by it.
+	RevokedAt time.Time `json:"revoked_at,omitempty"`
 	// ReAuth records that the approver re-authenticated for this exact
 	// request (demo IdP stand-in; nonce = request hash).
 	ReAuth string `json:"re_auth"`

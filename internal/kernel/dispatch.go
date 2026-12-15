@@ -844,6 +844,9 @@ func (a *App) queuedRefusal(in core.Intent, spec adapters.ActionSpec) string {
 	if a.Blocked(in.CaseID) {
 		return "kill switch is on: the next action is blocked"
 	}
+	if c, ok := a.Case(in.CaseID); !ok || c.Status != core.CaseOpen {
+		return "the case is no longer open (closed, withdrawn or cancelled while the request waited)"
+	}
 	if err := spec.CheckArgs(in.Args); err != nil {
 		return err.Error()
 	}
@@ -858,17 +861,14 @@ func (a *App) queuedRefusal(in core.Intent, spec adapters.ActionSpec) string {
 	switch {
 	case in.MandateID == "" || !ok || m.CaseID != in.CaseID || m.ReservedID != def.ID:
 		return fmt.Sprintf("REFUSED %s: no valid mandate for this queued request", def.ID)
+	case !m.RevokedAt.IsZero():
+		return fmt.Sprintf("REFUSED %s: mandate %s was revoked while the request was queued", def.ID, m.ID)
 	case time.Now().After(m.ExpiresAt):
 		return fmt.Sprintf("REFUSED %s: mandate %s expired while the request was queued", def.ID, m.ID)
 	case a.staleApprovals(in.CaseID)[m.ApprovalID]:
 		return fmt.Sprintf("REFUSED %s: mandate %s was approved before the document was last changed", def.ID, m.ID)
 	case m.RequestHash != core.MustHashCanon(Envelope(in.Action, in.Args)):
 		return fmt.Sprintf("REFUSED %s: the queued request no longer matches mandate %s", def.ID, m.ID)
-	}
-	for _, r := range a.Receipts(0, in.CaseID) {
-		if r.Action == "mandate.revoked" && str(r.Data, "mandate_id") == m.ID {
-			return fmt.Sprintf("REFUSED %s: mandate %s was revoked while the request was queued", def.ID, m.ID)
-		}
 	}
 	return ""
 }

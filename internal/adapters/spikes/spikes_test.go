@@ -10,6 +10,7 @@ package spikes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,9 +19,12 @@ import (
 	"time"
 
 	"counterfoil/internal/adapters"
+	"counterfoil/internal/adapters/admin_excel"
+	"counterfoil/internal/adapters/docusign"
 	"counterfoil/internal/adapters/entra"
 	"counterfoil/internal/adapters/oauth"
 	"counterfoil/internal/adapters/outlook"
+	"counterfoil/internal/adapters/teams"
 	"counterfoil/internal/adapters/zoho_desk"
 	"counterfoil/internal/core"
 )
@@ -198,4 +202,131 @@ func TestSpikeDocuSignJWT(t *testing.T) {
 		t.Fatalf("JWT grant: %v (consent_required: grant consent once for the integration key)", err)
 	}
 	t.Log("JWT grant returned an access token")
+}
+
+// m365Delegated is the service user's delegated token (cfoil auth m365).
+func m365Delegated(e map[string]string) *oauth.Manager {
+	u := env("CFOIL_ENTRA_LOGIN_URL", "https://login.microsoftonline.com") + "/" + e["CFOIL_ENTRA_TENANT_ID"] + "/oauth2/v2.0/token"
+	scopes := env("CFOIL_M365_SCOPES", "offline_access User.Read ChannelMessage.Send ChannelMessage.Read.All Sites.Selected")
+	return oauth.RefreshToken(u, e["CFOIL_M365_CLIENT_ID"], "", e["CFOIL_M365_REFRESH_TOKEN"], scopes, nil)
+}
+
+// Teams: a delegated channel post as the service user, found among the
+// channel's messages by our footer, read back by id; the list lag.
+func TestSpikeTeamsPost(t *testing.T) {
+	e := need(t, "CFOIL_ENTRA_TENANT_ID", "CFOIL_M365_CLIENT_ID", "CFOIL_M365_REFRESH_TOKEN", "CFOIL_TEAMS_CHANNELS")
+	chans, err := teams.ParseChannels(e["CFOIL_TEAMS_CHANNELS"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	for n := range chans {
+		name = n
+		break
+	}
+	a, err := teams.New(teams.Config{Base: env("CFOIL_GRAPH_URL", "https://graph.microsoft.com/v1.0"), Channels: chans},
+		contract(t, "teams"), m365Delegated(e), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	in := core.Intent{Key: key("teams"), Action: teams.ActPost, Args: map[string]any{"channel": name,
+		"date": time.Now().Format("2006-01-02"), "text": "Counterfoil spike (safe to delete)"}}
+	if _, found, err := a.Find(ctx, in); err != nil || found {
+		t.Fatalf("find before post: found=%v err=%v", found, err)
+	}
+	r, err := a.Send(ctx, in)
+	if err != nil || r.Status != 201 {
+		t.Fatalf("post: status %d, %v", r.Status, err)
+	}
+	lag, ok := until(t, 2*time.Minute, func() bool { v, _ := a.ReadBack(ctx, in, r); return v.State == adapters.StateApplied })
+	t.Logf("message %s found by our footer after %s (%v)", r.ID, lag.Round(time.Second), ok)
+	if !ok {
+		t.Error("the posted message was not found among the channel's messages by our footer")
+	}
+}
+
+// Admin sheet: add a row to the table, find it by Ref after a sort, update
+// our columns only, read Admin's back. The spike row stays (never deleted);
+// mark it in the sheet as a spike.
+func TestSpikeAdminSheet(t *testing.T) {
+	e := need(t, "CFOIL_ENTRA_TENANT_ID", "CFOIL_M365_CLIENT_ID", "CFOIL_M365_REFRESH_TOKEN", "CFOIL_ADMIN_SITE", "CFOIL_ADMIN_PATH")
+	a, err := admin_excel.New(admin_excel.Config{Base: env("CFOIL_GRAPH_URL", "https://graph.microsoft.com/v1.0"),
+		Site: e["CFOIL_ADMIN_SITE"], Path: e["CFOIL_ADMIN_PATH"], Table: os.Getenv("CFOIL_ADMIN_TABLE")},
+		contract(t, "admin_excel"), m365Delegated(e), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	args := map[string]any{"employee_id": "SPIKE", "type": "Issue", "name": "=Spike row (safe to ignore)", "date": "2099-01-01",
+		"location": "Spike", "unit": "Spike", "requested_on": time.Now().Format("2006-01-02"), "request": "Open", "request_note": "spike"}
+	in := core.Intent{Key: key("sheet"), Action: admin_excel.ActIssue, Args: args}
+	if _, err := a.Send(ctx, in); err != nil {
+		t.Fatalf("add row: %v", err)
+	}
+	if v, _ := a.ReadBack(ctx, in, adapters.Reply{}); v.State != adapters.StateApplied {
+		t.Fatalf("read back: %+v (a name starting with = must read back as text)", v)
+	}
+	t.Log("row added and read back by Ref; now sort the table in Excel for the web and keep the file open while the update runs")
+	up := core.Intent{Key: key("sheet-up"), Action: admin_excel.ActUpdate, Args: map[string]any{"employee_id": "SPIKE",
+		"ref": core.Short(in.Key), "date": "2099-01-02", "request": "Changed", "request_note": "spike update"}}
+	_, err = a.Send(ctx, up)
+	var rl *oauth.RateLimited
+	switch {
+	case errors.As(err, &rl):
+		t.Logf("update answered busy/locked, wait %s: record which innerError code (accessConflict?)", rl.RetryAfter)
+	case err != nil:
+		t.Fatalf("update: %v", err)
+	default:
+		if v, _ := a.ReadBack(ctx, up, adapters.Reply{}); v.State != adapters.StateApplied {
+			t.Errorf("update read back: %+v", v)
+		}
+	}
+}
+
+// DocuSign: an envelope to an allowlisted signer, found by the cfoil_ref
+// custom field with listStatusChanges, its status read back, then voided.
+func TestSpikeDocuSignEnvelope(t *testing.T) {
+	e := need(t, "CFOIL_DOCUSIGN_INTEGRATION_KEY", "CFOIL_DOCUSIGN_USER_ID", "CFOIL_DOCUSIGN_RSA_KEY_FILE", "CFOIL_SPIKE_MAIL_TO")
+	pemBytes, err := os.ReadFile(e["CFOIL_DOCUSIGN_RSA_KEY_FILE"])
+	if err != nil {
+		t.Fatal("read the RSA key file: ", err)
+	}
+	k, err := oauth.ParseRSAPrivateKey(pemBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := env("CFOIL_DOCUSIGN_AUTH_HOST", "account-d.docusign.com")
+	tok := oauth.JWTBearer(docusign.TokenURL(host), oauth.JWTClaims{Issuer: e["CFOIL_DOCUSIGN_INTEGRATION_KEY"],
+		Subject: e["CFOIL_DOCUSIGN_USER_ID"], Audience: host, Scope: docusign.Scope}, k, nil)
+	doc := []byte("<html><body><p>Counterfoil spike offer (safe to void).</p></body></html>")
+	h := core.Hash(doc)
+	a, err := docusign.New(docusign.Config{AuthHost: host, AccountID: os.Getenv("CFOIL_DOCUSIGN_ACCOUNT_ID")}, contract(t, "docusign"), tok, nil,
+		func(want string) ([]byte, error) {
+			if want != h {
+				return nil, fmt.Errorf("no document %s", want)
+			}
+			return doc, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	in := core.Intent{Key: key("envelope"), Action: "esign.envelope.create", Args: map[string]any{"employee_id": "SPIKE",
+		"offer_ref": "SPIKE-OFFER", "signer_name": "Spike Signer", "signer_email": e["CFOIL_SPIKE_MAIL_TO"], "document_hash": h,
+		"template_version": "spike", "subject": "Counterfoil spike (safe to void)"}}
+	r, err := a.Send(ctx, in)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	lag, ok := until(t, 2*time.Minute, func() bool { v, _ := a.ReadBack(ctx, in, r); return v.State == adapters.StateApplied })
+	t.Logf("envelope %s found by cfoil_ref after %s (%v)", r.ID, lag.Round(time.Second), ok)
+	if rec, err := a.Get(ctx, "esign.envelope.create", r.ID); err == nil {
+		t.Logf("status read-back: %v", rec["status"])
+	}
+	void := core.Intent{Key: key("void"), Action: "esign.envelope.void", Args: map[string]any{"employee_id": "SPIKE",
+		"offer_ref": "SPIKE-OFFER", "envelope_id": r.ID, "reason": "spike"}}
+	if _, err := a.Send(ctx, void); err != nil {
+		t.Errorf("void: %v", err)
+	}
 }

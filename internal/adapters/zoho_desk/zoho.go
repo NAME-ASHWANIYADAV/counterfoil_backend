@@ -8,13 +8,17 @@
 //   - GET /api/v1/tickets/search finds them (204 when nothing matches);
 //   - errors come as {"errorCode": ..., "message": ...}.
 //
-// Zoho has no idempotency key, so our reference (core.Short of the intent
-// key) goes on every ticket we create: in a custom field (cf_counterfoil_ref
-// by default) and as a subject tag [cfoil-<ref>], and Find searches for it
-// before any create (search_before_create). Where the plan does not keep
-// custom fields, ref_mode "subject_tag" searches by the tag instead. An
-// update or a close writes our reference to a second custom field
-// (cf_counterfoil_last), so its read-back is attributed.
+// Zoho has no idempotency key, so our reference (a keyed MAC of the
+// intent key, see Ref) goes on every ticket we create: in a custom field
+// (cf_counterfoil_ref by default) and as a subject tag [cfoil-<ref>], and
+// Find searches for it before any create (search_before_create). In
+// custom_field mode only the custom field counts, since anyone who can
+// raise a ticket can type a subject. Where the plan does not keep custom
+// fields, ref_mode "subject_tag" searches by the tag and counts only a
+// ticket raised under our contact and department (and by our API user,
+// when its id is configured). An update or a close writes our reference
+// to a second custom field (cf_counterfoil_last), so its read-back is
+// attributed.
 //
 // Zoho meters API credits per day. The adapter counts its own calls
 // against the declared daily_api_credits and stops before the limit (I3);
@@ -26,6 +30,9 @@ package zoho_desk
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -64,6 +71,9 @@ type Config struct {
 	OrgID        string
 	DepartmentID string
 	ContactEmail string // the contact tickets are raised under (IT's own desk address)
+	ContactID    string // that contact's id: required in subject_tag mode
+	APIUserID    string // the agent id Zoho records as a ticket's creator for our API calls, when known
+	RefKey       []byte // HMAC key for our reference (CFOIL_REF_HMAC_KEY); required
 	RefMode      string // custom_field (default, or the contract's ref_mode) | subject_tag
 	DailyCredits int    // 0: the contract's daily_api_credits
 	MaxWait      time.Duration
@@ -92,6 +102,9 @@ func New(cfg Config, c adapters.Contract, auth *oauth.Manager, hc *http.Client) 
 	if cfg.Base == "" || cfg.OrgID == "" || cfg.DepartmentID == "" {
 		return nil, fmt.Errorf("zoho_desk: base URL, org id and department id are required")
 	}
+	if len(cfg.RefKey) == 0 {
+		return nil, fmt.Errorf("zoho_desk: a reference key is required (CFOIL_REF_HMAC_KEY)")
+	}
 	if hc == nil {
 		hc = &http.Client{Timeout: 10 * time.Second}
 	}
@@ -107,6 +120,9 @@ func New(cfg Config, c adapters.Contract, auth *oauth.Manager, hc *http.Client) 
 	}
 	if cfg.RefMode != RefCustomField && cfg.RefMode != RefSubjectTag {
 		return nil, fmt.Errorf("zoho_desk: ref_mode %q is neither %s nor %s", cfg.RefMode, RefCustomField, RefSubjectTag)
+	}
+	if cfg.RefMode == RefSubjectTag && cfg.ContactID == "" {
+		return nil, fmt.Errorf("zoho_desk: subject_tag mode needs our contact id (CFOIL_ZOHO_CONTACT_ID) to tell our tickets from others")
 	}
 	if cfg.DailyCredits == 0 {
 		cfg.DailyCredits, _ = strconv.Atoi(spec.Params["daily_api_credits"])
@@ -224,16 +240,37 @@ func str(m map[string]any, k string) string {
 	return s
 }
 
-func ref(in core.Intent) string { return core.Short(in.Key) }
-func tag(r string) string       { return "cfoil-" + r }
+// Ref is our reference for an intent on Zoho: a keyed MAC of the intent
+// key (HMAC-SHA256 with CFOIL_REF_HMAC_KEY, 16 hex digits), so no one who
+// sees a receipt or a ticket can make one for another intent.
+func (a *Adapter) Ref(in core.Intent) string {
+	m := hmac.New(sha256.New, a.cfg.RefKey)
+	m.Write([]byte(in.Key))
+	return hex.EncodeToString(m.Sum(nil))[:16]
+}
 
-// carriesRef reports whether a ticket carries the reference r, in the
-// custom field or in the subject tag.
+func tag(r string) string { return "cfoil-" + r }
+
+// carriesRef reports whether a ticket is ours and carries the reference r.
+// In custom_field mode only the custom field counts: anyone who can raise
+// a ticket can type a subject. In subject_tag mode the subject tag counts
+// only on a ticket Counterfoil raised: our contact and department, and
+// our API user as its creator when that is known.
 func (a *Adapter) carriesRef(tk map[string]any, r string) bool {
-	if cf, _ := tk["cf"].(map[string]any); cf != nil && str(cf, a.refField) == r {
-		return true
+	if a.cfg.RefMode == RefCustomField {
+		cf, _ := tk["cf"].(map[string]any)
+		return cf != nil && str(cf, a.refField) == r
 	}
-	return strings.Contains(str(tk, "subject"), "["+tag(r)+"]")
+	if !strings.Contains(str(tk, "subject"), "["+tag(r)+"]") {
+		return false
+	}
+	if str(tk, "contactId") != a.cfg.ContactID || str(tk, "departmentId") != a.cfg.DepartmentID {
+		return false
+	}
+	if a.cfg.APIUserID != "" && fmt.Sprint(tk["createdBy"]) != a.cfg.APIUserID {
+		return false
+	}
+	return true
 }
 
 func (a *Adapter) lastRefOf(tk map[string]any) string {
@@ -297,7 +334,7 @@ func (a *Adapter) get(ctx context.Context, id string) (map[string]any, int, erro
 func (a *Adapter) Find(ctx context.Context, in core.Intent) (adapters.Record, bool, error) {
 	switch in.Action {
 	case ActCreate:
-		recs, err := a.search(ctx, ref(in))
+		recs, err := a.search(ctx, a.Ref(in))
 		if err != nil {
 			return nil, false, err
 		}
@@ -307,7 +344,7 @@ func (a *Adapter) Find(ctx context.Context, in core.Intent) (adapters.Record, bo
 		case 1:
 			return adapters.Record(recs[0]), true, nil
 		}
-		return nil, false, fmt.Errorf("zoho_desk: %d tickets carry our reference %s: %w", len(recs), ref(in), adapters.ErrConflict)
+		return nil, false, fmt.Errorf("zoho_desk: %d tickets carry our reference %s: %w", len(recs), a.Ref(in), adapters.ErrConflict)
 	case ActUpdate, ActCancel:
 		tk, st, err := a.get(ctx, str(in.Args, "ticket_id"))
 		if st == 404 {
@@ -316,7 +353,7 @@ func (a *Adapter) Find(ctx context.Context, in core.Intent) (adapters.Record, bo
 		if err != nil {
 			return nil, false, err
 		}
-		if a.lastRefOf(tk) == ref(in) && a.matches(in, tk) == "" {
+		if a.lastRefOf(tk) == a.Ref(in) && a.matches(in, tk) == "" {
 			return adapters.Record(tk), true, nil
 		}
 		return nil, false, nil
@@ -330,14 +367,18 @@ func (a *Adapter) Send(ctx context.Context, in core.Intent) (adapters.Reply, err
 	if _, ok := a.contract.Spec(in.Action); !ok {
 		return adapters.Reply{}, fmt.Errorf("zoho_desk: action %q is not in the contract", in.Action)
 	}
-	r := ref(in)
+	r := a.Ref(in)
 	switch in.Action {
 	case ActCreate:
 		body := map[string]any{
 			"subject":      fmt.Sprintf("%s: %s (%s) [%s]", str(in.Args, "type"), str(in.Args, "name"), str(in.Args, "employee_id"), tag(r)),
 			"departmentId": a.cfg.DepartmentID,
-			"contact":      map[string]any{"lastName": "Counterfoil", "email": a.cfg.ContactEmail},
 			"description":  describe(in.Args),
+		}
+		if a.cfg.ContactID != "" {
+			body["contactId"] = a.cfg.ContactID
+		} else {
+			body["contact"] = map[string]any{"lastName": "Counterfoil", "email": a.cfg.ContactEmail}
 		}
 		if d := str(in.Args, "due"); d != "" {
 			body["dueDate"] = dueDate(d)
@@ -429,7 +470,7 @@ func (a *Adapter) matches(in core.Intent, tk map[string]any) string {
 // ReadBack reads the ticket itself: by its id first (search lags, I6),
 // then by our reference.
 func (a *Adapter) ReadBack(ctx context.Context, in core.Intent, rep adapters.Reply) (adapters.Verdict, error) {
-	r := ref(in)
+	r := a.Ref(in)
 	switch in.Action {
 	case ActCreate:
 		var tk map[string]any

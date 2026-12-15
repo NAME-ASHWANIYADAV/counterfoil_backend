@@ -89,6 +89,19 @@ func (f *fakeDesk) serve(w http.ResponseWriter, r *http.Request) {
 		id := fmt.Sprint(f.nextID)
 		body["id"] = id
 		body["status"] = "Open"
+		body["createdBy"] = "api-user-1" // the API user the token belongs to
+		if body["contactId"] == nil && body["contact"] == nil {
+			zerr(w, 422, "INVALID_DATA", "contactId or contact is required")
+			return
+		}
+		if c, _ := body["contact"].(map[string]any); c != nil {
+			if c["email"] == "it-desk@example.test" {
+				body["contactId"] = "contact-1"
+			} else {
+				body["contactId"] = "contact-" + id
+			}
+			delete(body, "contact")
+		}
 		if f.noCF {
 			delete(body, "cf")
 		}
@@ -174,7 +187,8 @@ func contract(t *testing.T) adapters.Contract {
 }
 
 func newAdapter(t *testing.T, f *fakeDesk, mutate func(*Config)) *Adapter {
-	cfg := Config{Base: f.URL, OrgID: "org-1", DepartmentID: "dep-1", ContactEmail: "it-desk@example.test"}
+	cfg := Config{Base: f.URL, OrgID: "org-1", DepartmentID: "dep-1", ContactEmail: "it-desk@example.test",
+		ContactID: "contact-1", APIUserID: "api-user-1", RefKey: []byte("test-ref-key")}
 	if mutate != nil {
 		mutate(&cfg)
 	}
@@ -217,10 +231,10 @@ func TestCreateThenFindAndReadBack(t *testing.T) {
 		t.Fatalf("send: %+v %v", r, err)
 	}
 	tk := f.tickets[r.ID]
-	if cf := tk["cf"].(map[string]any); cf["cf_counterfoil_ref"] != core.Short(key1) {
+	if cf := tk["cf"].(map[string]any); cf["cf_counterfoil_ref"] != a.Ref(in) {
 		t.Fatalf("ticket cf = %v", tk["cf"])
 	}
-	if !strings.Contains(tk["subject"].(string), "cfoil-"+core.Short(key1)) || !strings.HasPrefix(fmt.Sprint(tk["dueDate"]), "2026-12-20") {
+	if !strings.Contains(tk["subject"].(string), "cfoil-"+a.Ref(in)) || !strings.HasPrefix(fmt.Sprint(tk["dueDate"]), "2026-12-20") {
 		t.Fatalf("ticket = %v", tk)
 	}
 	if !strings.Contains(fmt.Sprint(tk["description"]), "MacBook Air") {
@@ -418,5 +432,59 @@ func TestErrorsCarryNoToken(t *testing.T) {
 	}
 	if _, err := a.ReadBack(context.Background(), intent(key1, ActUpdate, map[string]any{"ticket_id": "nope"}), adapters.Reply{}); err != nil && strings.Contains(err.Error(), "tok-") {
 		t.Fatalf("error carries the token: %v", err)
+	}
+}
+
+// spoof inserts a ticket someone else raised (by mail or the portal),
+// whose subject carries our tag.
+func (f *fakeDesk) spoof(subject, contactID, creator string, cf map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.nextID++
+	id := fmt.Sprint(f.nextID)
+	tk := map[string]any{"id": id, "subject": subject, "departmentId": "dep-1", "contactId": contactID,
+		"createdBy": creator, "status": "Open", "dueDate": "2026-12-20T12:30:00.000Z"}
+	if cf != nil {
+		tk["cf"] = cf
+	}
+	f.tickets[id] = tk
+	f.order = append(f.order, id)
+}
+
+// Anyone who can raise a ticket can copy our subject tag: in custom-field
+// mode only the custom field counts, and in subject-tag mode only a
+// ticket Counterfoil raised (our contact, department and API user).
+func TestSpoofedSubjectIsNotOurs(t *testing.T) {
+	for _, mode := range []string{RefCustomField, RefSubjectTag} {
+		f := newFakeDesk(t)
+		a := newAdapter(t, f, func(c *Config) { c.RefMode = mode })
+		in := intent(key1, ActCreate, createArgs)
+		subj := "laptop_provision: Asha Verma (71002) [cfoil-" + a.Ref(in) + "]"
+		f.spoof(subj, "contact-77", "portal-user", nil)
+		f.spoof(subj, "contact-1", "agent-5", nil) // our contact's address spoofed by mail
+		if _, found, err := a.Find(context.Background(), in); found || err != nil {
+			t.Fatalf("%s: a spoofed ticket was taken as ours: %v %v", mode, found, err)
+		}
+		if v, _ := a.ReadBack(context.Background(), in, adapters.Reply{}); v.State != adapters.StateNotApplied {
+			t.Fatalf("%s: read-back on a spoofed ticket: %+v", mode, v)
+		}
+	}
+}
+
+// The tag is a keyed MAC of the intent key, not its public prefix: it
+// cannot be computed from a receipt, and another key gives another tag.
+func TestRefIsKeyed(t *testing.T) {
+	f := newFakeDesk(t)
+	a := newAdapter(t, f, nil)
+	b := newAdapter(t, f, func(c *Config) { c.RefKey = []byte("another-key") })
+	in := intent(key1, ActCreate, createArgs)
+	if a.Ref(in) == core.Short(key1) || a.Ref(in) == b.Ref(in) || len(a.Ref(in)) != 16 {
+		t.Fatalf("refs %q %q (short %q)", a.Ref(in), b.Ref(in), core.Short(key1))
+	}
+	if _, err := New(Config{Base: f.URL, OrgID: "o", DepartmentID: "d"}, contract(t), f.tok.Manager(), nil); err == nil {
+		t.Fatal("built without a reference key")
+	}
+	if _, err := New(Config{Base: f.URL, OrgID: "o", DepartmentID: "d", RefKey: []byte("k"), RefMode: RefSubjectTag}, contract(t), f.tok.Manager(), nil); err == nil {
+		t.Fatal("subject-tag mode built without our contact id")
 	}
 }

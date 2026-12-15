@@ -760,38 +760,55 @@ func (a *App) approvalSuccessor(ap core.Approval, leaver string) (string, string
 // reporting line; another role's task to another holder of that role.
 // Else HR Ops.
 func (a *App) leaverSuccessor(empID, leaver, role, subject string) (string, string) {
+	id, how := a.taskSuccessor(empID, leaver, role, subject)
+	switch how {
+	case "line":
+		return id, "the leaver's access is off: reassigned to their manager (reporting line)"
+	case "role":
+		return id, "the leaver's access is off: reassigned to another holder of the " + role + " role"
+	case "hrops":
+		return id, "the leaver's access is off and no one holding the task's role (in the reporting line, for a manager's task) qualifies: reassigned to HR Ops"
+	}
+	return "", ""
+}
+
+// taskSuccessor is who may take a task of the given role, and how they
+// were found ("line", "role" or "hrops"): never exclude, never the task
+// case's subject, access on, holding the role. A manager's task goes to
+// the first such manager in empID's reporting line; another role's task
+// to another holder of that role; else an HR Ops user checked the same
+// way. "" when no one qualifies.
+func (a *App) taskSuccessor(empID, exclude, role, subject string) (string, string) {
 	users := a.Users()
 	sort.Slice(users, func(i, j int) bool { return users[i].ID < users[j].ID })
-	fits := func(u core.User) bool {
-		return u.ID != leaver && u.Role == role && (u.EmpID == "" || (u.EmpID != subject && !a.AccessOff(u.EmpID)))
+	ok := func(u core.User, r string) bool {
+		return u.ID != exclude && u.Role == r && (u.EmpID == "" || (u.EmpID != subject && !a.AccessOff(u.EmpID)))
 	}
 	if role == "manager" {
 		emp, _ := a.Employee(empID)
 		mid := emp.ManagerID
 		for hop := 0; hop < 3 && mid != "" && mid != empID; hop++ {
 			for _, u := range users {
-				if u.EmpID == mid && fits(u) {
-					return u.ID, "the leaver's access is off: reassigned to their manager (reporting line)"
+				if u.EmpID == mid && ok(u, role) {
+					return u.ID, "line"
 				}
 			}
-			m, ok := a.Employee(mid)
-			if !ok {
+			m, found := a.Employee(mid)
+			if !found {
 				break
 			}
 			mid = m.ManagerID
 		}
 	} else if role != "" && role != "leaver" {
 		for _, u := range users {
-			if fits(u) {
-				return u.ID, "the leaver's access is off: reassigned to another holder of the " + role + " role"
+			if ok(u, role) {
+				return u.ID, "role"
 			}
 		}
 	}
-	// HR Ops takes it, checked like anyone else: not the leaver, not the
-	// task case's subject, access on. "" when no one qualifies.
 	for _, u := range users {
-		if u.Role == "hrops" && u.ID != leaver && (u.EmpID == "" || (u.EmpID != subject && !a.AccessOff(u.EmpID))) {
-			return u.ID, "the leaver's access is off and no one holding the task's role (in the reporting line, for a manager's task) qualifies: reassigned to HR Ops"
+		if ok(u, "hrops") {
+			return u.ID, "hrops"
 		}
 	}
 	return "", ""

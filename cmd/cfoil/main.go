@@ -7,6 +7,7 @@
 //	cfoil check <dir>       the package admission check
 //	cfoil verify -dir <d>   the offline audit verifier
 //	cfoil hris-check <xlsx> data-quality summary of an HRIS workbook
+//	cfoil auth m365         device code sign-in of the Microsoft 365 service user
 //
 // cmd/cfoil-signer, cmd/cfoil-mocks and cmd/verify-audit are thin wrappers
 // over the same roles, for running them as visibly separate binaries.
@@ -66,6 +67,8 @@ func main() {
 		err = hrisCheckMain(args)
 	case "personas":
 		err = personasMain(args)
+	case "auth":
+		err = authMain(args)
 	case "version":
 		fmt.Println("counterfoil 0.1.0 (prototype)")
 	default:
@@ -87,7 +90,8 @@ func usage() {
   cfoil check   <package dir>   admission check for a service package
   cfoil verify  -dir export     offline audit verifier
   cfoil hris-check [xlsx]       HRIS workbook summary (default $CFOIL_HRIS_XLSX)
-  cfoil personas [xlsx]         suggest rules/personas.json from the workbook (IDs only)`)
+  cfoil personas [xlsx]         suggest rules/personas.json from the workbook (IDs only)
+  cfoil auth m365 [-env .env]   sign the service user in (device code); refresh token to .env only`)
 }
 
 func repoRoot() string {

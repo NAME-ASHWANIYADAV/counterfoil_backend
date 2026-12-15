@@ -25,7 +25,7 @@ func TestRealContractsCoverJourneyFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	real := map[string]adapters.Contract{} // family -> real contract
-	for _, name := range []string{"zoho_desk", "entra", "outlook"} {
+	for _, name := range []string{"zoho_desk", "entra", "outlook", "teams"} {
 		c, err := adapters.LoadContract(filepath.Join(root, "contracts.real", name+".json"))
 		if err != nil {
 			t.Fatal(err)

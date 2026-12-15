@@ -1,0 +1,20 @@
+{
+  "format": "counterfoil.adapter/v1",
+  "adapter": "teams",
+  "system": "Microsoft Teams channel messages through Microsoft Graph v1.0, posted as the service user with a delegated token (device code sign-in, cfoil auth m365); our reference in a body footer, found among the channel's recent messages by our service user and read back by id; built from Microsoft's public documentation, not yet run against a tenant (docs/superpowers/notes/2026-12-16-spikes.md)",
+  "mode": "real",
+  "auth": "oauth_refresh_delegated",
+  "env": ["CFOIL_ENTRA_TENANT_ID", "CFOIL_M365_CLIENT_ID", "CFOIL_M365_REFRESH_TOKEN", "CFOIL_TEAMS_CHANNELS"],
+  "read_fields": ["id", "from", "body", "createdDateTime", "deletedDateTime", "channelIdentity"],
+  "actions": {
+    "chat.post": {
+      "identity_fields": [],
+      "write_fields": ["channel", "date", "text"],
+      "idempotency": "search_before_create",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 15,
+      "params": {"ref_marker": "cfoil:<ref> in a <small> footer", "scopes": "ChannelMessage.Send ChannelMessage.Read.All User.Read"}
+    }
+  }
+}

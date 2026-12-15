@@ -21,6 +21,7 @@ import (
 	"counterfoil/internal/adapters/oauth"
 	"counterfoil/internal/adapters/outlook"
 	"counterfoil/internal/adapters/standin"
+	"counterfoil/internal/adapters/teams"
 	"counterfoil/internal/adapters/zoho_desk"
 )
 
@@ -50,6 +51,7 @@ func buildRegistry(cfg Config, allowed func(string) bool) (*adapters.Registry, m
 	sort.Strings(paths)
 	reg := adapters.NewRegistry(b)
 	faults := map[string]*fault.Injector{}
+	deps := &realDeps{cfg: cfg, allowed: allowed}
 	for _, p := range paths {
 		c, err := adapters.LoadContract(p)
 		if err != nil {
@@ -75,9 +77,9 @@ func buildRegistry(cfg Config, allowed func(string) bool) (*adapters.Registry, m
 		case "darwinbox_standin":
 			// The Darwinbox stand-in the intake poller reads (HRISURL).
 			ad = darwinbox.New(cfg.HRISURL, cfg.HRISKey, c, &http.Client{Timeout: cfg.DispatchTimeout})
-		case "zoho_desk", "entra", "outlook":
+		case "zoho_desk", "entra", "outlook", "teams":
 			// Real systems: credentials from the environment only.
-			if ad, err = realAdapter(cfg, c, allowed); err != nil {
+			if ad, err = deps.build(c); err != nil {
 				return nil, nil, fmt.Errorf("contract %s: %w", p, err)
 			}
 		default:
@@ -170,9 +172,48 @@ func persistRefresh(cfg Config, m *oauth.Manager, name string) error {
 	return m.PersistTo(filepath.Join(cfg.DataDir, "tokens", name+".json"))
 }
 
-// realAdapter builds a real adapter from its contract and the
-// environment. Secrets are read here and held only by the token manager.
-func realAdapter(cfg Config, c adapters.Contract, allowed func(string) bool) (adapters.Adapter, error) {
+// realDeps builds the real adapters of one registry. The delegated
+// Microsoft 365 sign-in (the service user's, from cfoil auth m365) is one
+// token manager shared by Teams and the Admin sheet, so a refresh token one
+// of them rotates is the one the other uses.
+type realDeps struct {
+	cfg     Config
+	allowed func(string) bool
+	m365    *oauth.Manager
+}
+
+// m365Token is the shared delegated token manager: a public client (no
+// secret), refresh token from the environment, rotated tokens kept under
+// the data directory.
+func (d *realDeps) m365Token(hc *http.Client) (*oauth.Manager, error) {
+	if d.m365 != nil {
+		return d.m365, nil
+	}
+	e, err := needEnv("CFOIL_ENTRA_TENANT_ID", "CFOIL_M365_CLIENT_ID", "CFOIL_M365_REFRESH_TOKEN")
+	if err != nil {
+		return nil, err
+	}
+	u := envOr("CFOIL_ENTRA_LOGIN_URL", "https://login.microsoftonline.com") + "/" + url.PathEscape(e["CFOIL_ENTRA_TENANT_ID"]) + "/oauth2/v2.0/token"
+	m := oauth.RefreshToken(u, e["CFOIL_M365_CLIENT_ID"], "", e["CFOIL_M365_REFRESH_TOKEN"], M365Scopes(), hc)
+	if err := persistRefresh(d.cfg, m, "m365"); err != nil {
+		return nil, err
+	}
+	d.m365 = m
+	return m, nil
+}
+
+// M365Scopes are the delegated scopes of the service user's sign-in:
+// Teams channel posts and reads, and the Admin sheet. CFOIL_M365_SCOPES
+// replaces the default (for example to add Files.ReadWrite.All when the
+// spike shows Sites.Selected alone is not enough).
+func M365Scopes() string {
+	return envOr("CFOIL_M365_SCOPES", "offline_access User.Read ChannelMessage.Send ChannelMessage.Read.All Sites.Selected")
+}
+
+// build builds a real adapter from its contract and the environment.
+// Secrets are read here and held only by the token manager.
+func (d *realDeps) build(c adapters.Contract) (adapters.Adapter, error) {
+	cfg, allowed := d.cfg, d.allowed
 	hc := &http.Client{Timeout: 10 * time.Second}
 	graph := envOr("CFOIL_GRAPH_URL", "https://graph.microsoft.com/v1.0")
 	msToken := func() (*oauth.Manager, error) {
@@ -221,6 +262,20 @@ func realAdapter(cfg Config, c adapters.Contract, allowed func(string) bool) (ad
 			return nil, err
 		}
 		return outlook.New(outlook.Config{Base: graph, Mailbox: e["CFOIL_OUTLOOK_SENDER"], Allowed: allowed}, c, tok, hc)
+	case "teams":
+		e, err := needEnv("CFOIL_TEAMS_CHANNELS")
+		if err != nil {
+			return nil, err
+		}
+		chans, err := teams.ParseChannels(e["CFOIL_TEAMS_CHANNELS"])
+		if err != nil {
+			return nil, err
+		}
+		tok, err := d.m365Token(hc)
+		if err != nil {
+			return nil, err
+		}
+		return teams.New(teams.Config{Base: graph, Channels: chans}, c, tok, hc)
 	}
 	return nil, fmt.Errorf("no real adapter %q", c.Adapter)
 }

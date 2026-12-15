@@ -18,11 +18,13 @@ import (
 func realEnv(t *testing.T) {
 	for _, k := range []string{"CFOIL_ZOHO_CLIENT_ID", "CFOIL_ZOHO_CLIENT_SECRET", "CFOIL_ZOHO_REFRESH_TOKEN", "CFOIL_ZOHO_ORG_ID",
 		"CFOIL_ZOHO_DEPARTMENT_ID", "CFOIL_ZOHO_CONTACT_EMAIL", "CFOIL_ZOHO_CONTACT_ID", "CFOIL_ZOHO_API_USER_ID", "CFOIL_REF_HMAC_KEY",
-		"CFOIL_ENTRA_TENANT_ID", "CFOIL_ENTRA_CLIENT_ID", "CFOIL_ENTRA_CLIENT_SECRET", "CFOIL_ENTRA_DOMAIN", "CFOIL_OUTLOOK_SENDER"} {
+		"CFOIL_ENTRA_TENANT_ID", "CFOIL_ENTRA_CLIENT_ID", "CFOIL_ENTRA_CLIENT_SECRET", "CFOIL_ENTRA_DOMAIN", "CFOIL_OUTLOOK_SENDER",
+		"CFOIL_M365_CLIENT_ID", "CFOIL_M365_REFRESH_TOKEN"} {
 		t.Setenv(k, "test-"+strings.ToLower(k))
 	}
 	t.Setenv("CFOIL_ENTRA_DOMAIN", "cfoil.example")
 	t.Setenv("CFOIL_OUTLOOK_SENDER", "hr-bot@cfoil.example")
+	t.Setenv("CFOIL_TEAMS_CHANNELS", "celebrations=team-1/19:chan-1@thread.tacv2")
 }
 
 // switchedDir is an integrations directory after the documented switch:
@@ -62,7 +64,7 @@ func TestSwitchedBindingsBuildRealAdapters(t *testing.T) {
 	if err := reg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for action, want := range map[string]string{"itsm.ticket.create": "zoho_desk", "directory.sessions.revoke": "entra", "directory.disable": "entra", "mail.send": "outlook"} {
+	for action, want := range map[string]string{"itsm.ticket.create": "zoho_desk", "directory.sessions.revoke": "entra", "directory.disable": "entra", "mail.send": "outlook", "chat.post": "teams"} {
 		ad, _, err := reg.Resolve(action)
 		if err != nil || ad.Name() != want || ad.Contract().Mode != adapters.ModeReal {
 			t.Fatalf("%s resolves to %v (%v)", action, ad, err)

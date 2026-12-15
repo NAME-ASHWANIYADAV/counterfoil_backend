@@ -199,6 +199,18 @@ func (a *App) findThenSend(c *core.Case, def StepDef, in core.Intent, ad adapter
 		})
 		a.settleOutcome(c.ID, def, dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note})
 		return
+	case findErr != nil && spec.Idempotency == adapters.IdemSearchBeforeCreate:
+		// The target keeps no key of its own: Find is the only guard
+		// against a second record, so nothing is sent without it. The
+		// intent stays PENDING; the reconciler reads back by our reference
+		// before any send, and a target that stays unreadable goes to a
+		// person past the settle window.
+		st, _ := a.ledger.Transition(key, func(x *core.Intent) {
+			unqueue(x)
+			x.Note = "could not look for an existing record before sending; nothing was sent: " + findErr.Error()
+		})
+		a.settleOutcome(c.ID, def, dispatchOutcome{intent: st, verdict: "pending", note: st.Note})
+		return
 	case findErr == nil && found && !a.foundMatches(ad, in):
 		// A record carries our reference but not our values (for example
 		// an older DOJ or amount). It is not proof our send landed, and

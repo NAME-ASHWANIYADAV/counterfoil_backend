@@ -347,3 +347,32 @@ func TestClosedCaseStopsQueuedSend(t *testing.T) {
 		t.Fatalf("intent = %s (note %s), SendCount %d; want IN_DOUBT and nothing sent again", got.State, got.Note, f.SendCount)
 	}
 }
+
+// A target that has no idempotency key of its own (search_before_create)
+// is kept from a duplicate only by Find. When Find fails, nothing is sent,
+// whatever the step's retry_safe says: an earlier send may have landed.
+// The intent waits PENDING for the reconciler's read-back.
+func TestFindErrorOnSearchBeforeCreateSendsNothing(t *testing.T) {
+	f := newFake(exitsFields, nil)
+	f.FindErrs = []error{errors.New("search answered 500")}
+	a, c, def := fakeExitApp(t, f, "EXIT-FE1")
+	if !def.Effect.RetrySafe {
+		t.Fatal("the step must be retry-safe for this test")
+	}
+	a.runEffect(c, def)
+	in := onlyIntent(t, a)
+	if f.SendCount != 0 {
+		t.Fatalf("SendCount = %d after a failed find, want 0", f.SendCount)
+	}
+	if in.State != core.IntentPending {
+		t.Fatalf("intent = %s (note: %s), want PENDING for the reconciler", in.State, in.Note)
+	}
+	// The reconciler reads back by our reference before any send: a
+	// record that landed earlier is committed, nothing is sent again.
+	f.Records[core.Short(in.Key)] = adapters.Record{"ref": core.Short(in.Key), "id": "fake-landed", "args": in.Args}
+	a.ReconcilePending()
+	got, _ := a.ledger.Get(in.Key)
+	if got.State != core.IntentCommitted || f.SendCount != 0 {
+		t.Fatalf("after reconcile intent = %s, SendCount = %d (note: %s)", got.State, f.SendCount, got.Note)
+	}
+}

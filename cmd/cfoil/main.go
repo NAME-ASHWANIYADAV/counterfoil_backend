@@ -9,6 +9,7 @@
 //	cfoil hris-check <xlsx> data-quality summary of an HRIS workbook
 //	cfoil auth m365         device code sign-in of the Microsoft 365 service user
 //	cfoil drills            every drill on the stand-ins, as a table
+//	cfoil faults            fault-injection duplicate counts per adapter
 //
 // cmd/cfoil-signer, cmd/cfoil-mocks and cmd/verify-audit are thin wrappers
 // over the same roles, for running them as visibly separate binaries.
@@ -74,6 +75,8 @@ func main() {
 		err = seedEntraMain(args)
 	case "drills":
 		err = drillsMain(args)
+	case "faults":
+		err = faultsMain(args)
 	case "version":
 		fmt.Println("counterfoil 0.1.0 (prototype)")
 	default:
@@ -99,7 +102,8 @@ func usage() {
   cfoil auth m365 [-env .env]   sign the service user in (device code); refresh token to .env only
   cfoil seed-entra [-apply] [-active N] [xlsx]
                                 test accounts for people on notice + N active (dry run unless -apply)
-  cfoil drills  [-md file]      run every drill on the stand-ins and print the table`)
+  cfoil drills  [-md file]      run every drill on the stand-ins and print the table
+  cfoil faults                  fault-injection duplicate counts per adapter, with the method`)
 }
 
 func repoRoot() string {

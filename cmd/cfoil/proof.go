@@ -39,3 +39,21 @@ func drillsMain(args []string) error {
 	}
 	return nil
 }
+
+// faultsMain runs the fault-injection counts (TestFaultCounts in every
+// adapter package) and prints them with their method.
+func faultsMain(args []string) error {
+	fs := flag.NewFlagSet("faults", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	fmt.Fprintln(os.Stderr, "cfoil faults: running the fault-injection counts (stand-ins and httptest doubles only)...")
+	rep, err := proof.RunFaults(ctx, repoRoot())
+	if err != nil {
+		return err
+	}
+	fmt.Print(rep.Text())
+	return nil
+}

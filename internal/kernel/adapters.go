@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"counterfoil/internal/adapters"
+	"counterfoil/internal/adapters/admin_excel"
 	"counterfoil/internal/adapters/darwinbox"
 	"counterfoil/internal/adapters/docusign"
 	"counterfoil/internal/adapters/entra"
@@ -78,7 +79,7 @@ func buildRegistry(cfg Config, allowed func(string) bool) (*adapters.Registry, m
 		case "darwinbox_standin":
 			// The Darwinbox stand-in the intake poller reads (HRISURL).
 			ad = darwinbox.New(cfg.HRISURL, cfg.HRISKey, c, &http.Client{Timeout: cfg.DispatchTimeout})
-		case "zoho_desk", "entra", "outlook", "teams", "docusign":
+		case "zoho_desk", "entra", "outlook", "teams", "docusign", "admin_excel":
 			// Real systems: credentials from the environment only.
 			if ad, err = deps.build(c); err != nil {
 				return nil, nil, fmt.Errorf("contract %s: %w", p, err)
@@ -277,6 +278,17 @@ func (d *realDeps) build(c adapters.Contract) (adapters.Adapter, error) {
 			return nil, err
 		}
 		return teams.New(teams.Config{Base: graph, Channels: chans}, c, tok, hc)
+	case "admin_excel":
+		e, err := needEnv("CFOIL_ADMIN_SITE", "CFOIL_ADMIN_PATH")
+		if err != nil {
+			return nil, err
+		}
+		tok, err := d.m365Token(hc)
+		if err != nil {
+			return nil, err
+		}
+		return admin_excel.New(admin_excel.Config{Base: graph, Site: e["CFOIL_ADMIN_SITE"], Path: e["CFOIL_ADMIN_PATH"],
+			Table: os.Getenv("CFOIL_ADMIN_TABLE")}, c, tok, hc)
 	case "docusign":
 		e, err := needEnv("CFOIL_DOCUSIGN_AUTH_HOST", "CFOIL_DOCUSIGN_INTEGRATION_KEY", "CFOIL_DOCUSIGN_USER_ID", "CFOIL_DOCUSIGN_RSA_KEY_FILE")
 		if err != nil {

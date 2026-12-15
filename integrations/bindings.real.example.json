@@ -4,7 +4,7 @@
   "families": {
     "itsm": "zoho_desk",
     "directory": "entra",
-    "cards": "standin",
+    "cards": "admin_excel",
     "payroll": "mynd_payroll",
     "mail": "outlook",
     "chat": "teams",

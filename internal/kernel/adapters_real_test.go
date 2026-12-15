@@ -29,6 +29,8 @@ func realEnv(t *testing.T) {
 	t.Setenv("CFOIL_ENTRA_DOMAIN", "cfoil.example")
 	t.Setenv("CFOIL_OUTLOOK_SENDER", "hr-bot@cfoil.example")
 	t.Setenv("CFOIL_TEAMS_CHANNELS", "celebrations=team-1/19:chan-1@thread.tacv2")
+	t.Setenv("CFOIL_ADMIN_SITE", "contoso.sharepoint.com:/sites/Admin")
+	t.Setenv("CFOIL_ADMIN_PATH", "Shared Documents/Seat Requests.xlsx")
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +80,7 @@ func TestSwitchedBindingsBuildRealAdapters(t *testing.T) {
 	if err := reg.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	for action, want := range map[string]string{"itsm.ticket.create": "zoho_desk", "directory.sessions.revoke": "entra", "directory.disable": "entra", "mail.send": "outlook", "chat.post": "teams", "esign.envelope.create": "docusign"} {
+	for action, want := range map[string]string{"itsm.ticket.create": "zoho_desk", "directory.sessions.revoke": "entra", "directory.disable": "entra", "mail.send": "outlook", "chat.post": "teams", "esign.envelope.create": "docusign", "cards.issue": "admin_excel"} {
 		ad, _, err := reg.Resolve(action)
 		if err != nil || ad.Name() != want || ad.Contract().Mode != adapters.ModeReal {
 			t.Fatalf("%s resolves to %v (%v)", action, ad, err)

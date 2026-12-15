@@ -1,0 +1,48 @@
+{
+  "format": "counterfoil.adapter/v1",
+  "adapter": "admin_excel",
+  "system": "Admin's seat and card request sheet: one Excel table in a workbook on a SharePoint site, read and written through the Microsoft Graph v1.0 workbook API with the service user's delegated token (cfoil auth m365). Rows are matched by Ref, never by position; Counterfoil writes only its own columns and only reads Admin's; no row is ever deleted. Built from Microsoft's public documentation, not yet run against a tenant (docs/superpowers/notes/2026-12-16-spikes.md)",
+  "mode": "real",
+  "auth": "oauth_refresh_delegated",
+  "env": ["CFOIL_ENTRA_TENANT_ID", "CFOIL_M365_CLIENT_ID", "CFOIL_M365_REFRESH_TOKEN", "CFOIL_ADMIN_SITE", "CFOIL_ADMIN_PATH"],
+  "read_fields": ["ref", "type", "employee_id", "name", "date", "location", "unit", "requested_on", "request", "request_note",
+    "status", "seat_no", "card_no", "done_by", "done_on", "admin_note"],
+  "actions": {
+    "cards.issue": {
+      "identity_fields": ["employee_id", "type"],
+      "write_fields": ["employee_id", "type", "name", "date", "location", "unit", "requested_on", "request", "request_note"],
+      "idempotency": "search_before_create",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 5,
+      "params": {"table": "Requests", "columns": "Ref, Type, Associate ID, Name, Date, Location, Unit, Requested On, Request, Request Note"}
+    },
+    "cards.update": {
+      "identity_fields": ["ref", "date"],
+      "write_fields": ["employee_id", "ref", "date", "request", "request_note"],
+      "idempotency": "convergent",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 5,
+      "params": {"table": "Requests"}
+    },
+    "cards.cancel": {
+      "identity_fields": ["ref"],
+      "write_fields": ["employee_id", "ref", "request", "request_note"],
+      "idempotency": "convergent",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 5,
+      "params": {"table": "Requests"}
+    },
+    "cards.revoke": {
+      "identity_fields": ["employee_id", "type"],
+      "write_fields": ["employee_id", "type", "name", "date", "location", "requested_on", "request", "request_note"],
+      "idempotency": "search_before_create",
+      "read_back": "by_ref",
+      "evidence": "attributed",
+      "lag_seconds": 5,
+      "params": {"table": "Requests"}
+    }
+  }
+}

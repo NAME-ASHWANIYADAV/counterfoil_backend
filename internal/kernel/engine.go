@@ -82,9 +82,10 @@ func (a *App) reconcileStale() {
 			continue
 		}
 		tried := a.reconTried[in.Key]
-		if !in.NotBefore.IsZero() {
-			// Rate limited (I3): due at its not-before time, not before.
-			if time.Now().Before(in.NotBefore) {
+		if in.Queued {
+			// Rate limited (I3): due at its not-before time, or at once
+			// when the queue window has passed (then a person decides).
+			if time.Now().Before(in.NotBefore) && !time.Now().After(in.QueuedAt.Add(a.queueWindow())) {
 				continue
 			}
 		} else if time.Since(in.Updated) <= a.cfg.SettleWait || (!tried.IsZero() && time.Since(tried) <= a.cfg.SettleWait) {

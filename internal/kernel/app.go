@@ -36,6 +36,10 @@ type Config struct {
 	CheckpointEvery int64
 	DispatchTimeout time.Duration
 	SettleWait      time.Duration // out-of-model grace before in-doubt
+	// QueueWindow bounds how long a rate-limited intent may wait for the
+	// target (I3), from when it was first queued; past it, a person
+	// decides. Zero means 15 minutes.
+	QueueWindow time.Duration
 	// IntegrationsDir holds bindings.json and contracts/. Empty means the
 	// "integrations" directory beside ExtDir.
 	IntegrationsDir string

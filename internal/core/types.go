@@ -180,8 +180,11 @@ type Intent struct {
 	ExternalRef string         `json:"external_ref,omitempty"` // id in the target system
 	Evidence    string         `json:"evidence,omitempty"`     // evidence level reached
 	Note        string         `json:"note,omitempty"`
-	// NotBefore holds a PENDING intent the target rate limited (I3): the
-	// tick leaves it alone until then, and then finds before sending.
+	// Queued marks a PENDING intent the target rate limited before
+	// anything was done (I3); NotBefore is when the tick may try it again,
+	// through the gate and find-before-send. Both are cleared on every
+	// transition out of the queue.
+	Queued    bool      `json:"queued,omitempty"`
 	NotBefore time.Time `json:"not_before,omitempty"`
 	// QueuedAt is when the target first rate limited this intent.
 	QueuedAt time.Time `json:"queued_at,omitempty"`

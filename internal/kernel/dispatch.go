@@ -144,6 +144,7 @@ func (a *App) runEffectUnder(c *core.Case, def StepDef, mandateID string) {
 			// A person ordered a retry: the same intent, under the mandate
 			// this dispatch was gated with, through find-before-send.
 			in, err = a.ledger.Transition(key, func(x *core.Intent) {
+				unqueue(x)
 				x.State = core.IntentPending
 				x.Attempts++
 				x.Args = args
@@ -184,6 +185,7 @@ func (a *App) findThenSend(c *core.Case, def StepDef, in core.Intent, ad adapter
 	switch {
 	case findErr != nil && errors.Is(findErr, adapters.ErrConflict):
 		st, _ := a.ledger.Transition(key, func(x *core.Intent) {
+			unqueue(x)
 			x.State = core.IntentInDoubt
 			x.Note = "nothing was sent: " + findErr.Error()
 		})
@@ -191,6 +193,7 @@ func (a *App) findThenSend(c *core.Case, def StepDef, in core.Intent, ad adapter
 		return
 	case findErr != nil && !e.RetrySafe:
 		st, _ := a.ledger.Transition(key, func(x *core.Intent) {
+			unqueue(x)
 			x.State = core.IntentInDoubt
 			x.Note = "could not look for an existing record before sending, and this effect is not retry-safe: " + findErr.Error()
 		})
@@ -201,6 +204,7 @@ func (a *App) findThenSend(c *core.Case, def StepDef, in core.Intent, ad adapter
 		// an older DOJ or amount). It is not proof our send landed, and
 		// sending again could duplicate it: a person decides.
 		st, _ := a.ledger.Transition(key, func(x *core.Intent) {
+			unqueue(x)
 			x.State = core.IntentInDoubt
 			x.Note = "found a record carrying our reference, but its values differ from ours; nothing was sent"
 		})
@@ -229,6 +233,7 @@ func (a *App) commitFound(c *core.Case, def StepDef, in core.Intent, ad adapters
 	const note = "found a record carrying our reference; nothing was sent"
 	extRef := str(rec, "id")
 	st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+		unqueue(x)
 		x.State = core.IntentCommitted
 		x.ExternalRef = extRef
 		x.Evidence = spec.Evidence
@@ -546,6 +551,7 @@ func (a *App) sendAndReadBack(in core.Intent, def StepDef, firstSend bool) dispa
 	switch {
 	case verdict == "applied":
 		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+			unqueue(x)
 			x.State = core.IntentCommitted
 			x.ExternalRef = extRef
 			x.Evidence = evidence
@@ -557,6 +563,7 @@ func (a *App) sendAndReadBack(in core.Intent, def StepDef, firstSend bool) dispa
 		// The reply claimed success and the record is not there: a false
 		// OK. Never retry a contradiction; a person decides.
 		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+			unqueue(x)
 			x.State = core.IntentInDoubt
 			x.Note = fmt.Sprintf("target replied %d (id %s) but its own records hold nothing", replyStatus, replyID)
 		})
@@ -567,7 +574,10 @@ func (a *App) sendAndReadBack(in core.Intent, def StepDef, firstSend bool) dispa
 		// Transport failed and the target shows nothing: one careful
 		// retry, only where the target honours our key or the action
 		// converges.
-		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) { x.Attempts++ })
+		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+			unqueue(x)
+			x.Attempts++
+		})
 		_ = a.emit(core.Receipt{CaseID: in.CaseID, StepID: in.StepID, Action: "effect.retried",
 			ActorType: "agent", ActorID: "dispatcher",
 			Data: map[string]any{"intent_key": core.Short(in.Key), "attempt": st.Attempts,
@@ -576,6 +586,7 @@ func (a *App) sendAndReadBack(in core.Intent, def StepDef, firstSend bool) dispa
 
 	case verdict == "not_applied":
 		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+			unqueue(x)
 			x.State = core.IntentInDoubt
 			x.Note = "nothing stands in the target and no safe retry is available: " + firstNonEmpty(sendErr, note)
 		})
@@ -583,6 +594,7 @@ func (a *App) sendAndReadBack(in core.Intent, def StepDef, firstSend bool) dispa
 
 	default: // unknown
 		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+			unqueue(x)
 			x.Note = "outcome unknown: " + firstNonEmpty(note, sendErr)
 		})
 		return dispatchOutcome{intent: st, verdict: "pending", evidence: "", note: st.Note}
@@ -704,7 +716,7 @@ func ownerRoleFor(e *EffectDef) string {
 // concluding "not applied", so a record that is merely slow to appear is
 // not re-sent.
 func (a *App) reconcileIntent(in core.Intent, def StepDef) {
-	if !in.NotBefore.IsZero() {
+	if in.Queued {
 		a.retryQueued(in, def)
 		return
 	}
@@ -712,6 +724,7 @@ func (a *App) reconcileIntent(in core.Intent, def StepDef) {
 	switch verdict {
 	case "applied":
 		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+			unqueue(x)
 			x.State = core.IntentCommitted
 			x.ExternalRef = extRef
 			x.Evidence = evidence
@@ -724,7 +737,10 @@ func (a *App) reconcileIntent(in core.Intent, def StepDef) {
 		a.settleOutcome(in.CaseID, def, dispatchOutcome{intent: st, verdict: "done", evidence: evidence, note: note})
 	case "not_applied":
 		if def.Effect.RetrySafe && in.Attempts < 2 {
-			st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) { x.Attempts++ })
+			st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+				unqueue(x)
+				x.Attempts++
+			})
 			_ = a.emit(core.Receipt{CaseID: in.CaseID, StepID: in.StepID, Action: "effect.retried",
 				ActorType: "agent", ActorID: "reconciler",
 				Data: map[string]any{"intent_key": core.Short(in.Key), "attempt": st.Attempts,
@@ -733,6 +749,7 @@ func (a *App) reconcileIntent(in core.Intent, def StepDef) {
 			a.settleOutcome(in.CaseID, def, out)
 		} else {
 			st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+				unqueue(x)
 				x.State = core.IntentInDoubt
 				x.Note = "restart reconciliation: outcome cannot be established safely"
 			})
@@ -741,6 +758,7 @@ func (a *App) reconcileIntent(in core.Intent, def StepDef) {
 	default:
 		if time.Since(in.Updated) > a.cfg.SettleWait*4 {
 			st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+				unqueue(x)
 				x.State = core.IntentInDoubt
 				x.Note = "outcome unknown past the settle window: " + note
 			})
@@ -759,36 +777,52 @@ func rateLimited(err error) (*oauth.RateLimited, bool) {
 	return nil, false
 }
 
-// settleWindow is how long an outcome may stay open before a person is
-// asked: an unknown outcome, or a target that keeps rate limiting.
-func (a *App) settleWindow() time.Duration { return a.cfg.SettleWait * 4 }
+// unqueue clears the rate-limit queue fields on a transition out of the
+// queue: an intent that was sent, settled or handed to a person is never
+// taken for a queued one again.
+func unqueue(x *core.Intent) {
+	x.Queued = false
+	x.NotBefore = time.Time{}
+	x.QueuedAt = time.Time{}
+}
+
+// queueWindow is how long a rate-limited intent may wait for the target.
+func (a *App) queueWindow() time.Duration {
+	if a.cfg.QueueWindow > 0 {
+		return a.cfg.QueueWindow
+	}
+	return 15 * time.Minute
+}
 
 // queueRateLimited keeps a rate-limited intent PENDING until the target's
-// Retry-After has passed (I3); the tick then finds before it sends. A
-// target still rate limiting it past the settle window since it was first
-// queued puts it in doubt: a person decides.
+// Retry-After has passed (I3); the tick then gates it again and finds
+// before it sends. Retry-After is the target's to set, so it is bounded:
+// a wait that would end past the queue window since the intent was first
+// queued, or a target still rate limiting it past that window, puts the
+// intent in doubt at once. A person decides; nothing is sent.
 func (a *App) queueRateLimited(in core.Intent, rl *oauth.RateLimited, during string) dispatchOutcome {
 	now := time.Now()
 	wait := rl.RetryAfter
 	if wait <= 0 {
 		wait = time.Second
 	}
-	if !in.QueuedAt.IsZero() && now.Sub(in.QueuedAt) > a.settleWindow() {
-		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
-			x.State = core.IntentInDoubt
-			x.NotBefore = time.Time{}
-			x.Note = fmt.Sprintf("the target is still rate limited past the settle window (first queued %s); nothing was done: %s",
-				in.QueuedAt.UTC().Format(time.RFC3339), rl.Error())
-		})
-		return dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note}
-	}
 	first := in.QueuedAt
 	if first.IsZero() {
 		first = now
 	}
 	nb := now.Add(wait)
+	if end := first.Add(a.queueWindow()); nb.After(end) {
+		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+			unqueue(x)
+			x.State = core.IntentInDoubt
+			x.Note = fmt.Sprintf("the target is rate limited past the queue window (%s from %s); nothing was done: %s",
+				a.queueWindow(), first.UTC().Format(time.RFC3339), rl.Error())
+		})
+		return dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note}
+	}
 	st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
 		x.State = core.IntentPending
+		x.Queued = true
 		x.NotBefore = nb
 		x.QueuedAt = first
 		x.Note = fmt.Sprintf("queued: the target rate limited us while %s; nothing was done; next try after %s",
@@ -801,10 +835,62 @@ func (a *App) queueRateLimited(in core.Intent, rl *oauth.RateLimited, during str
 	return dispatchOutcome{intent: st, verdict: "pending", note: st.Note}
 }
 
+// queuedRefusal runs the gate again for a queued intent before it is sent:
+// the kill switch, the contract, the recipient allowlist in force and, for
+// a reserved action, the intent's own mandate (not revoked, not expired,
+// not from an approval made stale, and bound to these exact bytes). Time
+// has passed since the first dispatch, and any of them may have changed.
+func (a *App) queuedRefusal(in core.Intent, spec adapters.ActionSpec) string {
+	if a.Blocked(in.CaseID) {
+		return "kill switch is on: the next action is blocked"
+	}
+	if err := spec.CheckArgs(in.Args); err != nil {
+		return err.Error()
+	}
+	if why, _ := recipientRefusal(a.Allowlist(), in.Action, in.Args); why != "" {
+		return why
+	}
+	def, reserved := a.Reserved(in.Action)
+	if !reserved {
+		return ""
+	}
+	m, ok := a.mandateByID(in.MandateID)
+	switch {
+	case in.MandateID == "" || !ok || m.CaseID != in.CaseID || m.ReservedID != def.ID:
+		return fmt.Sprintf("REFUSED %s: no valid mandate for this queued request", def.ID)
+	case time.Now().After(m.ExpiresAt):
+		return fmt.Sprintf("REFUSED %s: mandate %s expired while the request was queued", def.ID, m.ID)
+	case a.staleApprovals(in.CaseID)[m.ApprovalID]:
+		return fmt.Sprintf("REFUSED %s: mandate %s was approved before the document was last changed", def.ID, m.ID)
+	case m.RequestHash != core.MustHashCanon(Envelope(in.Action, in.Args)):
+		return fmt.Sprintf("REFUSED %s: the queued request no longer matches mandate %s", def.ID, m.ID)
+	}
+	for _, r := range a.Receipts(0, in.CaseID) {
+		if r.Action == "mandate.revoked" && str(r.Data, "mandate_id") == m.ID {
+			return fmt.Sprintf("REFUSED %s: mandate %s was revoked while the request was queued", def.ID, m.ID)
+		}
+	}
+	return ""
+}
+
 // retryQueued sends a rate-limited intent again once its not-before time
-// has passed, through find-before-send. Before then it does nothing.
+// has passed: through the gate again, then find-before-send. Before then
+// it does nothing; past the queue window it goes to a person unsent.
 func (a *App) retryQueued(in core.Intent, def StepDef) {
-	if time.Now().Before(in.NotBefore) {
+	now := time.Now()
+	inDoubt := func(note string) {
+		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+			unqueue(x)
+			x.State = core.IntentInDoubt
+			x.Note = note
+		})
+		a.settleOutcome(in.CaseID, def, dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note})
+	}
+	if now.After(in.QueuedAt.Add(a.queueWindow())) {
+		inDoubt(fmt.Sprintf("queued for the target's rate limit past the queue window (%s); nothing was sent", a.queueWindow()))
+		return
+	}
+	if now.Before(in.NotBefore) {
 		return
 	}
 	c, ok := a.Case(in.CaseID)
@@ -813,14 +899,20 @@ func (a *App) retryQueued(in core.Intent, def StepDef) {
 	}
 	ad, spec, err := a.adapters.Resolve(in.Action)
 	if err != nil {
-		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
-			x.State = core.IntentInDoubt
-			x.Note = "a queued intent's adapter is no longer bound: " + err.Error()
-		})
-		a.settleOutcome(in.CaseID, def, dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note})
+		inDoubt("nothing was sent: a queued intent's adapter is no longer bound: " + err.Error())
 		return
 	}
+	if why := a.queuedRefusal(in, spec); why != "" {
+		_ = a.emit(core.Receipt{CaseID: in.CaseID, StepID: in.StepID, Action: "effect.refused", ActorType: "system",
+			Data: map[string]any{"action": in.Action, "reason": why, "intent_key": core.Short(in.Key),
+				"request_hash": core.MustHashCanon(Envelope(in.Action, in.Args))}})
+		inDoubt("nothing was sent: the queued request no longer passes the gate: " + why)
+		return
+	}
+	// Out of the queue before anything is sent; QueuedAt stays so that a
+	// target rate limiting the retry is measured from the first queueing.
 	st, err := a.ledger.Transition(in.Key, func(x *core.Intent) {
+		x.Queued = false
 		x.NotBefore = time.Time{}
 		x.Note = "the target's Retry-After has passed: looking for our record before sending again"
 	})
@@ -830,6 +922,6 @@ func (a *App) retryQueued(in core.Intent, def StepDef) {
 	_ = a.emit(core.Receipt{CaseID: in.CaseID, StepID: in.StepID, Action: "effect.retried",
 		ActorType: "agent", ActorID: "reconciler",
 		Data: map[string]any{"intent_key": core.Short(in.Key), "attempt": st.Attempts,
-			"why": "the target's Retry-After has passed; find before send"}})
+			"why": "the target's Retry-After has passed; gate checked again; find before send"}})
 	a.findThenSend(c, def, st, ad, spec, Envelope(in.Action, in.Args))
 }

@@ -73,7 +73,7 @@ type Config struct {
 	ContactEmail string // the contact tickets are raised under (IT's own desk address)
 	ContactID    string // that contact's id: required in subject_tag mode
 	APIUserID    string // the agent id Zoho records as the creator of our API calls: required in subject_tag mode
-	Channel      string // the channel Zoho records for a ticket created through the API (default "API")
+	Channel      string // the channel our creates name and subject_tag mode matches (CFOIL_ZOHO_CHANNEL, default "API")
 	RefKey       []byte // HMAC key for our reference (CFOIL_REF_HMAC_KEY); required
 	RefMode      string // custom_field (default, or the contract's ref_mode) | subject_tag
 	DailyCredits int    // 0: the contract's daily_api_credits
@@ -391,6 +391,10 @@ func (a *Adapter) Send(ctx context.Context, in core.Intent) (adapters.Reply, err
 		}
 		if a.cfg.RefMode == RefCustomField {
 			body["cf"] = map[string]any{a.refField: r}
+		} else {
+			// carriesRef matches on the channel: name it, rather than
+			// trust the portal's default for new tickets.
+			body["channel"] = a.cfg.Channel
 		}
 		st, out, err := a.call(ctx, "POST", "", nil, body)
 		if err != nil {

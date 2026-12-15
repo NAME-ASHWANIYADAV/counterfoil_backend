@@ -39,6 +39,9 @@ type fakeDesk struct {
 	calls     int
 	searchMis map[string]int
 	lastAuth  string
+	// defaultChannel is the channel a ticket gets when the create names
+	// none (the portal's own default, not necessarily "API").
+	defaultChannel string
 }
 
 func newFakeDesk(t *testing.T) *fakeDesk {
@@ -90,7 +93,12 @@ func (f *fakeDesk) serve(w http.ResponseWriter, r *http.Request) {
 		body["id"] = id
 		body["status"] = "Open"
 		body["createdBy"] = "api-user-1" // the API user the token belongs to
-		body["channel"] = "API"
+		if body["channel"] == nil {
+			body["channel"] = "API"
+			if f.defaultChannel != "" {
+				body["channel"] = f.defaultChannel
+			}
+		}
 		if body["contactId"] == nil && body["contact"] == nil {
 			zerr(w, 422, "INVALID_DATA", "contactId or contact is required")
 			return
@@ -516,5 +524,23 @@ func TestSubjectTagFailsClosed(t *testing.T) {
 	f.spoofVia(subj, "contact-1", "api-user-1", "Web", nil) // not through the API
 	if _, found, err := a.Find(context.Background(), in); found || err != nil {
 		t.Fatalf("matched a ticket with no readable creator or channel: %v %v", found, err)
+	}
+}
+
+// Subject-tag mode matches our ticket by its channel, so the create names
+// that channel: a portal whose default channel for new tickets is another
+// one must not hide our own ticket from Find (a second ticket would be
+// raised on the retry).
+func TestSubjectTagCreateNamesItsChannel(t *testing.T) {
+	f := newFakeDesk(t)
+	f.noCF = true
+	f.defaultChannel = "Email"
+	a := newAdapter(t, f, func(c *Config) { c.RefMode = RefSubjectTag })
+	in := intent(key1, ActCreate, createArgs)
+	if _, err := a.Send(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := a.Find(context.Background(), in); !found || err != nil {
+		t.Fatalf("find after our own create: %v %v", found, err)
 	}
 }

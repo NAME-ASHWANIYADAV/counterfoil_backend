@@ -254,7 +254,7 @@ func (d *realDeps) build(c adapters.Contract) (adapters.Adapter, error) {
 			Base: envOr("CFOIL_ZOHO_DESK_URL", "https://desk.zoho.in"), OrgID: e["CFOIL_ZOHO_ORG_ID"],
 			DepartmentID: e["CFOIL_ZOHO_DEPARTMENT_ID"], ContactEmail: e["CFOIL_ZOHO_CONTACT_EMAIL"],
 			ContactID: os.Getenv("CFOIL_ZOHO_CONTACT_ID"), APIUserID: os.Getenv("CFOIL_ZOHO_API_USER_ID"),
-			RefMode: os.Getenv("CFOIL_ZOHO_REF_MODE"), RefKey: []byte(e["CFOIL_REF_HMAC_KEY"]),
+			RefMode: os.Getenv("CFOIL_ZOHO_REF_MODE"), Channel: os.Getenv("CFOIL_ZOHO_CHANNEL"), RefKey: []byte(e["CFOIL_REF_HMAC_KEY"]),
 		}, c, tok, hc)
 	case "entra":
 		e, err := needEnv("CFOIL_ENTRA_DOMAIN")

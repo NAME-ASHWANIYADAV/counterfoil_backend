@@ -5,16 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"counterfoil/internal/adapters"
 	"counterfoil/internal/adapters/darwinbox"
+	"counterfoil/internal/adapters/entra"
 	"counterfoil/internal/adapters/esign"
 	"counterfoil/internal/adapters/fault"
 	"counterfoil/internal/adapters/mynd_payroll"
+	"counterfoil/internal/adapters/oauth"
+	"counterfoil/internal/adapters/outlook"
 	"counterfoil/internal/adapters/standin"
+	"counterfoil/internal/adapters/zoho_desk"
 )
 
 // integrationsDir is where bindings.json and contracts/ live. By default it
@@ -28,8 +35,9 @@ func integrationsDir(cfg Config) string {
 
 // buildRegistry loads the bindings and every contract, builds one adapter
 // per contract and wraps each in a fault injector. The injectors are
-// returned by adapter name.
-func buildRegistry(cfg Config) (*adapters.Registry, map[string]*fault.Injector, error) {
+// returned by adapter name. allowed is the mail allowlist the outlook
+// adapter checks again before sending (nil refuses every recipient).
+func buildRegistry(cfg Config, allowed func(string) bool) (*adapters.Registry, map[string]*fault.Injector, error) {
 	dir := integrationsDir(cfg)
 	b, err := adapters.LoadBindings(filepath.Join(dir, "bindings.json"))
 	if err != nil {
@@ -67,6 +75,11 @@ func buildRegistry(cfg Config) (*adapters.Registry, map[string]*fault.Injector, 
 		case "darwinbox_standin":
 			// The Darwinbox stand-in the intake poller reads (HRISURL).
 			ad = darwinbox.New(cfg.HRISURL, cfg.HRISKey, c, &http.Client{Timeout: cfg.DispatchTimeout})
+		case "zoho_desk", "entra", "outlook":
+			// Real systems: credentials from the environment only.
+			if ad, err = realAdapter(c, allowed); err != nil {
+				return nil, nil, fmt.Errorf("contract %s: %w", p, err)
+			}
 		default:
 			return nil, nil, fmt.Errorf("contract %s: no adapter implementation for %q", p, c.Adapter)
 		}
@@ -83,7 +96,7 @@ func buildRegistry(cfg Config) (*adapters.Registry, map[string]*fault.Injector, 
 // function that reports whether an action resolves to a bound contract. It
 // sends nothing anywhere; `cfoil check` uses it.
 func BindingResolver(dir string) (func(action string) error, error) {
-	reg, _, err := buildRegistry(Config{IntegrationsDir: dir})
+	reg, _, err := buildRegistry(Config{IntegrationsDir: dir}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -127,4 +140,74 @@ func refusalReason(err error, adapter string) string {
 		return fmt.Sprintf("%s %s %s outside the %s contract", noun, strings.Join(fe.Refused, ", "), verb, adapter)
 	}
 	return err.Error()
+}
+
+// needEnv returns the named variables' values, or an error naming every
+// one that is empty (names only, never values).
+func needEnv(names ...string) (map[string]string, error) {
+	out := map[string]string{}
+	var missing []string
+	for _, n := range names {
+		v := strings.TrimSpace(os.Getenv(n))
+		if v == "" {
+			missing = append(missing, n)
+		}
+		out[n] = v
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("real adapter needs %s (see .env.example)", strings.Join(missing, ", "))
+	}
+	return out, nil
+}
+
+// realAdapter builds a real adapter from its contract and the
+// environment. Secrets are read here and held only by the token manager.
+func realAdapter(c adapters.Contract, allowed func(string) bool) (adapters.Adapter, error) {
+	hc := &http.Client{Timeout: 10 * time.Second}
+	graph := envOr("CFOIL_GRAPH_URL", "https://graph.microsoft.com/v1.0")
+	msToken := func() (*oauth.Manager, error) {
+		e, err := needEnv("CFOIL_ENTRA_TENANT_ID", "CFOIL_ENTRA_CLIENT_ID", "CFOIL_ENTRA_CLIENT_SECRET")
+		if err != nil {
+			return nil, err
+		}
+		u := envOr("CFOIL_ENTRA_LOGIN_URL", "https://login.microsoftonline.com") + "/" + url.PathEscape(e["CFOIL_ENTRA_TENANT_ID"]) + "/oauth2/v2.0/token"
+		return oauth.ClientCredentials(u, e["CFOIL_ENTRA_CLIENT_ID"], e["CFOIL_ENTRA_CLIENT_SECRET"], "https://graph.microsoft.com/.default", hc), nil
+	}
+	switch c.Adapter {
+	case "zoho_desk":
+		e, err := needEnv("CFOIL_ZOHO_CLIENT_ID", "CFOIL_ZOHO_CLIENT_SECRET", "CFOIL_ZOHO_REFRESH_TOKEN", "CFOIL_ZOHO_ORG_ID",
+			"CFOIL_ZOHO_DEPARTMENT_ID", "CFOIL_ZOHO_CONTACT_EMAIL", "CFOIL_REF_HMAC_KEY")
+		if err != nil {
+			return nil, err
+		}
+		tok := oauth.RefreshToken(envOr("CFOIL_ZOHO_ACCOUNTS_URL", "https://accounts.zoho.in")+"/oauth/v2/token",
+			e["CFOIL_ZOHO_CLIENT_ID"], e["CFOIL_ZOHO_CLIENT_SECRET"], e["CFOIL_ZOHO_REFRESH_TOKEN"], "", hc)
+		return zoho_desk.New(zoho_desk.Config{
+			Base: envOr("CFOIL_ZOHO_DESK_URL", "https://desk.zoho.in"), OrgID: e["CFOIL_ZOHO_ORG_ID"],
+			DepartmentID: e["CFOIL_ZOHO_DEPARTMENT_ID"], ContactEmail: e["CFOIL_ZOHO_CONTACT_EMAIL"],
+			ContactID: os.Getenv("CFOIL_ZOHO_CONTACT_ID"), APIUserID: os.Getenv("CFOIL_ZOHO_API_USER_ID"),
+			RefMode: os.Getenv("CFOIL_ZOHO_REF_MODE"), RefKey: []byte(e["CFOIL_REF_HMAC_KEY"]),
+		}, c, tok, hc)
+	case "entra":
+		e, err := needEnv("CFOIL_ENTRA_DOMAIN")
+		if err != nil {
+			return nil, err
+		}
+		tok, err := msToken()
+		if err != nil {
+			return nil, err
+		}
+		return entra.New(entra.Config{Base: graph, Domain: e["CFOIL_ENTRA_DOMAIN"]}, c, tok, hc)
+	case "outlook":
+		e, err := needEnv("CFOIL_OUTLOOK_SENDER")
+		if err != nil {
+			return nil, err
+		}
+		tok, err := msToken()
+		if err != nil {
+			return nil, err
+		}
+		return outlook.New(outlook.Config{Base: graph, Mailbox: e["CFOIL_OUTLOOK_SENDER"], Allowed: allowed}, c, tok, hc)
+	}
+	return nil, fmt.Errorf("no real adapter %q", c.Adapter)
 }

@@ -1,0 +1,15 @@
+{
+  "format": "counterfoil.bindings/v1",
+  "note": "EXAMPLE ONLY: not loaded. The switch to the real adapters, once the sandbox spikes pass (docs/superpowers/notes/2026-12-16-spikes.md): copy integrations/contracts.real/*.json into integrations/contracts/, set the variables each contract's env lists (names in .env.example), and replace bindings.json with this file. Switching is manual and visible; there is no fallback to a stand-in.",
+  "families": {
+    "itsm": "zoho_desk",
+    "directory": "entra",
+    "cards": "standin",
+    "payroll": "mynd_payroll",
+    "mail": "outlook",
+    "chat": "standin",
+    "canary": "standin",
+    "esign": "esign_standin",
+    "hris": "darwinbox_standin"
+  }
+}

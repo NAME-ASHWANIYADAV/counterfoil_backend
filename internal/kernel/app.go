@@ -197,10 +197,20 @@ func New(cfg Config) (*App, error) {
 	if cfg.HRISPollEvery == 0 {
 		cfg.HRISPollEvery = 5 * time.Minute
 	}
+	// The outlook adapter checks the allowlist in force again before it
+	// sends; it reads it through the App built below.
+	var appRef atomic.Pointer[App]
 	reg, faults := cfg.Registry, map[string]*fault.Injector{}
 	if reg == nil {
 		var err error
-		reg, faults, err = buildRegistry(cfg)
+		reg, faults, err = buildRegistry(cfg, func(addr string) bool {
+			app := appRef.Load()
+			if app == nil {
+				return false
+			}
+			why, _ := recipientRefusal(app.Allowlist(), "mail.send", map[string]any{"email": addr})
+			return why == ""
+		})
 		if err != nil {
 			return nil, fmt.Errorf("integrations: %w", err)
 		}
@@ -253,6 +263,7 @@ func New(cfg Config) (*App, error) {
 		versions: map[string][]docVersion{}, activeVer: map[string]int{}, prevActive: map[string][]int{},
 		changes: map[string]*Change{}, schedDone: map[string]bool{},
 	}
+	appRef.Store(a)
 	a.docs = DocStore{Dir: filepath.Join(cfg.DataDir, "documents")}
 	a.signed = DocStore{Dir: filepath.Join(cfg.DataDir, "documents", "signed"), Ext: ".pdf"}
 	a.router = NewRouter(a)

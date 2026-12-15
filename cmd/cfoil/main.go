@@ -402,6 +402,12 @@ func demoMain(args []string) error {
 	if os.Getenv("CFOIL_DOCUSIGN_CONNECT_HMAC") == "" {
 		_ = os.Setenv("CFOIL_DOCUSIGN_CONNECT_HMAC", "demo-connect-key")
 	}
+	// The demo's key for the references real adapters put on records
+	// (CFOIL_REF_HMAC_KEY): a fixed demo value, only when none is set and
+	// only in the demo. Every other command needs it from the environment.
+	if os.Getenv("CFOIL_REF_HMAC_KEY") == "" {
+		_ = os.Setenv("CFOIL_REF_HMAC_KEY", "demo-ref-key")
+	}
 	if os.Getenv("CFOIL_ESIGN_CONNECT_URL") == "" {
 		_ = os.Setenv("CFOIL_ESIGN_CONNECT_URL", "http://127.0.0.1:"+port+"/hooks/docusign")
 	}

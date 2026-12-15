@@ -641,39 +641,38 @@ func (a *App) DecideApproval(approvalID, userID, pin string, approve bool, edits
 			args["buyout_amount_inr"] = 0.0
 		}
 	}
-	// An offer change is checked, and a corrected address put on file,
-	// before anything records the grant; if the grant then cannot be
-	// recorded, it is unwound.
 	if a.beforeDecideLock != nil {
 		a.beforeDecideLock()
 	}
+	// The decision is checked again and recorded under workMu, which every
+	// reassignment (leaver sweep, delegation, reporting-line change) also
+	// holds. The check comes before any grant side effect, so one who is no
+	// longer the approver changes nothing that belongs to the new one.
+	a.workMu.Lock()
+	cur, ok := a.Approval(approvalID)
+	cc, cok := a.Case(ap.CaseID)
+	if !ok || cur.Status != core.ApprovalOpen || cur.ApproverID != userID || !cok || cc.Status != core.CaseOpen {
+		a.workMu.Unlock()
+		why := "the decision was decided, withdrawn or its case closed meanwhile"
+		if ok && cur.Status == core.ApprovalOpen && cur.ApproverID != userID {
+			why = "the decision moved to " + a.userName(cur.ApproverID) + " meanwhile"
+		}
+		return fmt.Errorf("REFUSED: %s; only the named approver may decide it", why)
+	}
+	// An offer change is checked, and a corrected address put on file,
+	// before anything records the grant; if the grant then cannot be
+	// recorded, it is unwound.
 	var undo func()
 	if approve {
 		var err error
 		if undo, err = a.grantChange(ap, userID); err != nil {
+			a.workMu.Unlock()
 			return err
 		}
 	}
 	status := core.ApprovalRejected
 	if approve {
 		status = core.ApprovalGranted
-	}
-	// The decision is recorded under workMu, which every reassignment
-	// (leaver sweep, delegation, reporting-line change) also holds: the
-	// approver is checked again once it is held, so a decision that moved
-	// while this one was being made is not decided by its old approver.
-	a.workMu.Lock()
-	cur, ok := a.Approval(approvalID)
-	if !ok || cur.Status != core.ApprovalOpen || cur.ApproverID != userID {
-		a.workMu.Unlock()
-		why := "the decision was decided or withdrawn meanwhile"
-		if ok && cur.Status == core.ApprovalOpen {
-			why = "the decision moved to " + a.userName(cur.ApproverID) + " meanwhile"
-		}
-		if undo != nil {
-			a.unwindGrant(ap, undo, "not granted: "+why)
-		}
-		return fmt.Errorf("REFUSED: %s; only the named approver may decide it", why)
 	}
 	err := a.emit(core.Receipt{
 		CaseID: ap.CaseID, StepID: ap.StepID, Action: "approval.decided", ActorType: "human",

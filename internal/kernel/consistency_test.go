@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"testing"
@@ -145,6 +146,7 @@ func TestConsistencyTenInputsTwentyRuns(t *testing.T) {
 		var firstOut string
 		var firstRec []string
 		same := true
+		var reading []string
 		for r := 0; r < runs; r++ {
 			var out string
 			var rec []string
@@ -152,6 +154,7 @@ func TestConsistencyTenInputsTwentyRuns(t *testing.T) {
 			if r == 0 {
 				firstOut, firstRec = out, rec
 				t.Logf("input %d: %d receipts; %s", i, len(rec), out)
+				reading = strings.SplitN(out, " ", 3)[:2]
 				receiptsPerRun += len(rec)
 				continue
 			}
@@ -164,6 +167,7 @@ func TestConsistencyTenInputsTwentyRuns(t *testing.T) {
 				t.Errorf("input %d run %d receipts differ: %s", i, r, d)
 			}
 		}
+		t.Logf("cfoil-consistency-input n=%d text=%s %s %s receipts=%d identical=%v", i, url.PathEscape(in.text), reading[0], reading[1], len(firstRec), same)
 		if same {
 			identical++
 		}

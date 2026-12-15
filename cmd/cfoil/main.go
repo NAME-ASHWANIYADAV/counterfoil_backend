@@ -10,6 +10,7 @@
 //	cfoil auth m365         device code sign-in of the Microsoft 365 service user
 //	cfoil drills            every drill on the stand-ins, as a table
 //	cfoil faults            fault-injection duplicate counts per adapter
+//	cfoil metrics           measured figures, each with its method -> docs/METRICS.md
 //
 // cmd/cfoil-signer, cmd/cfoil-mocks and cmd/verify-audit are thin wrappers
 // over the same roles, for running them as visibly separate binaries.
@@ -77,6 +78,8 @@ func main() {
 		err = drillsMain(args)
 	case "faults":
 		err = faultsMain(args)
+	case "metrics":
+		err = metricsMain(args)
 	case "version":
 		fmt.Println("counterfoil 0.1.0 (prototype)")
 	default:
@@ -103,7 +106,8 @@ func usage() {
   cfoil seed-entra [-apply] [-active N] [xlsx]
                                 test accounts for people on notice + N active (dry run unless -apply)
   cfoil drills  [-md file]      run every drill on the stand-ins and print the table
-  cfoil faults                  fault-injection duplicate counts per adapter, with the method`)
+  cfoil faults                  fault-injection duplicate counts per adapter, with the method
+  cfoil metrics [-o file]       drills + fault counts + metric scenarios -> docs/METRICS.md`)
 }
 
 func repoRoot() string {

@@ -1,0 +1,38 @@
+{
+  "format": "counterfoil.adapter/v1",
+  "adapter": "zoho_desk",
+  "system": "Zoho Desk API v1, India data centre (desk.zoho.in), built from Zoho's public API documentation; not yet run against a portal (docs/superpowers/notes/2026-12-16-spikes.md)",
+  "mode": "real",
+  "auth": "oauth_refresh",
+  "env": ["CFOIL_ZOHO_CLIENT_ID", "CFOIL_ZOHO_CLIENT_SECRET", "CFOIL_ZOHO_REFRESH_TOKEN", "CFOIL_ZOHO_ORG_ID", "CFOIL_ZOHO_DEPARTMENT_ID", "CFOIL_ZOHO_CONTACT_EMAIL"],
+  "read_fields": ["id", "ticketNumber", "status", "subject", "dueDate", "priority", "cf", "modifiedTime"],
+  "actions": {
+    "itsm.ticket.create": {
+      "identity_fields": [],
+      "write_fields": ["employee_id", "type", "name", "due", "asset"],
+      "idempotency": "search_before_create",
+      "read_back": "by_id",
+      "evidence": "attributed",
+      "lag_seconds": 60,
+      "params": {"ref_field": "cf_counterfoil_ref", "last_ref_field": "cf_counterfoil_last", "ref_mode": "custom_field", "daily_api_credits": "5000"}
+    },
+    "itsm.ticket.update": {
+      "identity_fields": ["ticket_id"],
+      "write_fields": ["employee_id", "ticket_id", "due", "priority"],
+      "idempotency": "convergent",
+      "read_back": "by_id",
+      "evidence": "attributed",
+      "lag_seconds": 30,
+      "params": {"ref_field": "cf_counterfoil_ref", "last_ref_field": "cf_counterfoil_last"}
+    },
+    "itsm.ticket.cancel": {
+      "identity_fields": ["ticket_id"],
+      "write_fields": ["employee_id", "ticket_id", "status", "note"],
+      "idempotency": "convergent",
+      "read_back": "by_id",
+      "evidence": "attributed",
+      "lag_seconds": 30,
+      "params": {"ref_field": "cf_counterfoil_ref", "last_ref_field": "cf_counterfoil_last"}
+    }
+  }
+}

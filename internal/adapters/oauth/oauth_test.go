@@ -288,3 +288,34 @@ func TestRetryAfter(t *testing.T) {
 		t.Fatalf("none: %v", d)
 	}
 }
+
+// I3: a 429 is honoured: a short Retry-After is waited out once; a long
+// one comes back as RateLimited without a second send.
+func TestDoLimitedHonoursRetryAfter(t *testing.T) {
+	ts := newTokenServer(t)
+	m := ClientCredentials(ts.URL, "a", "s", "x", nil)
+	var calls atomic.Int32
+	after := "0"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", after)
+			w.WriteHeader(429)
+			return
+		}
+		w.WriteHeader(200)
+	}))
+	defer srv.Close()
+	get := func() (*http.Request, error) { return http.NewRequest("GET", srv.URL, nil) }
+	resp, err := DoLimited(context.Background(), m, nil, get, 2*time.Second)
+	if err != nil || resp.StatusCode != 200 || calls.Load() != 2 {
+		t.Fatalf("short wait: %v, calls %d", err, calls.Load())
+	}
+	resp.Body.Close()
+	calls.Store(0)
+	after = "120"
+	_, err = DoLimited(context.Background(), m, nil, get, 2*time.Second)
+	var rl *RateLimited
+	if !errors.As(err, &rl) || rl.RetryAfter != 120*time.Second || calls.Load() != 1 {
+		t.Fatalf("long wait: %v, calls %d", err, calls.Load())
+	}
+}

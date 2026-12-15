@@ -376,6 +376,39 @@ func RetryAfter(h http.Header, now time.Time) time.Duration {
 	return 0
 }
 
+// Doer sends a request with a token (Manager.Do).
+type Doer interface {
+	Do(ctx context.Context, hc *http.Client, newReq func() (*http.Request, error)) (*http.Response, error)
+}
+
+// DoLimited is Do that honours a 429 (I3): when the target's Retry-After
+// (one second when it gives none) is within maxWait and the context's
+// deadline, it waits and sends once more; otherwise, or on a second 429,
+// it returns *RateLimited and the caller queues the work.
+func DoLimited(ctx context.Context, d Doer, hc *http.Client, newReq func() (*http.Request, error), maxWait time.Duration) (*http.Response, error) {
+	for try := 0; ; try++ {
+		resp, err := d.Do(ctx, hc, newReq)
+		if err != nil || resp.StatusCode != http.StatusTooManyRequests {
+			return resp, err
+		}
+		wait := RetryAfter(resp.Header, time.Now())
+		if resp.Header.Get("Retry-After") == "" {
+			wait = time.Second
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		resp.Body.Close()
+		dl, has := ctx.Deadline()
+		if try > 0 || wait > maxWait || (has && time.Now().Add(wait).After(dl)) {
+			return nil, &RateLimited{RetryAfter: wait, Detail: "the target answered 429 Too Many Requests"}
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 var redactions = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(authorization\s*[:=]\s*)(\S+\s+)?\S+`),
 	regexp.MustCompile(`(?i)\b(bearer|zoho-oauthtoken)\s+[A-Za-z0-9._~+/=-]+`),

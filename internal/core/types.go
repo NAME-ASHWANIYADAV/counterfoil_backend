@@ -180,7 +180,12 @@ type Intent struct {
 	ExternalRef string         `json:"external_ref,omitempty"` // id in the target system
 	Evidence    string         `json:"evidence,omitempty"`     // evidence level reached
 	Note        string         `json:"note,omitempty"`
-	Updated     time.Time      `json:"updated"`
+	// NotBefore holds a PENDING intent the target rate limited (I3): the
+	// tick leaves it alone until then, and then finds before sending.
+	NotBefore time.Time `json:"not_before,omitempty"`
+	// QueuedAt is when the target first rate limited this intent.
+	QueuedAt time.Time `json:"queued_at,omitempty"`
+	Updated  time.Time `json:"updated"`
 }
 
 // Evidence levels, weakest to strongest. A receipt says which level its

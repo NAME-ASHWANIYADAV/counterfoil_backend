@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"counterfoil/internal/adapters"
+	"counterfoil/internal/adapters/oauth"
 	"counterfoil/internal/core"
 )
 
@@ -175,6 +176,11 @@ func (a *App) findThenSend(c *core.Case, def StepDef, in core.Intent, ad adapter
 	fctx, fcancel := a.opCtx()
 	rec, found, findErr := ad.Find(fctx, in)
 	fcancel()
+	if rl, ok := rateLimited(findErr); ok {
+		// Nothing was looked at and nothing sent: wait as the target asks.
+		a.settleOutcome(c.ID, def, a.queueRateLimited(in, rl, "looking for an existing record"))
+		return
+	}
 	switch {
 	case findErr != nil && errors.Is(findErr, adapters.ErrConflict):
 		st, _ := a.ledger.Transition(key, func(x *core.Intent) {
@@ -519,6 +525,11 @@ func (a *App) sendAndReadBack(in core.Intent, def StepDef, firstSend bool) dispa
 			ctx, cancel := a.opCtx()
 			reply, err := ad.Send(ctx, in)
 			cancel()
+			if rl, ok := rateLimited(err); ok {
+				// The target refused the request for now (I3): nothing
+				// was done, so there is nothing to read back yet.
+				return a.queueRateLimited(in, rl, "sending")
+			}
 			if err != nil {
 				sendErr = err.Error()
 			} else {
@@ -693,6 +704,10 @@ func ownerRoleFor(e *EffectDef) string {
 // concluding "not applied", so a record that is merely slow to appear is
 // not re-sent.
 func (a *App) reconcileIntent(in core.Intent, def StepDef) {
+	if !in.NotBefore.IsZero() {
+		a.retryQueued(in, def)
+		return
+	}
 	verdict, evidence, extRef, note := a.readBackWithLag(in, def)
 	switch verdict {
 	case "applied":
@@ -732,4 +747,89 @@ func (a *App) reconcileIntent(in core.Intent, def StepDef) {
 			a.settleOutcome(in.CaseID, def, dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note})
 		}
 	}
+}
+
+// rateLimited reports whether err says the target rate limited the call
+// (a 429 or used-up credits): nothing was done.
+func rateLimited(err error) (*oauth.RateLimited, bool) {
+	var rl *oauth.RateLimited
+	if err != nil && errors.As(err, &rl) {
+		return rl, true
+	}
+	return nil, false
+}
+
+// settleWindow is how long an outcome may stay open before a person is
+// asked: an unknown outcome, or a target that keeps rate limiting.
+func (a *App) settleWindow() time.Duration { return a.cfg.SettleWait * 4 }
+
+// queueRateLimited keeps a rate-limited intent PENDING until the target's
+// Retry-After has passed (I3); the tick then finds before it sends. A
+// target still rate limiting it past the settle window since it was first
+// queued puts it in doubt: a person decides.
+func (a *App) queueRateLimited(in core.Intent, rl *oauth.RateLimited, during string) dispatchOutcome {
+	now := time.Now()
+	wait := rl.RetryAfter
+	if wait <= 0 {
+		wait = time.Second
+	}
+	if !in.QueuedAt.IsZero() && now.Sub(in.QueuedAt) > a.settleWindow() {
+		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+			x.State = core.IntentInDoubt
+			x.NotBefore = time.Time{}
+			x.Note = fmt.Sprintf("the target is still rate limited past the settle window (first queued %s); nothing was done: %s",
+				in.QueuedAt.UTC().Format(time.RFC3339), rl.Error())
+		})
+		return dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note}
+	}
+	first := in.QueuedAt
+	if first.IsZero() {
+		first = now
+	}
+	nb := now.Add(wait)
+	st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+		x.State = core.IntentPending
+		x.NotBefore = nb
+		x.QueuedAt = first
+		x.Note = fmt.Sprintf("queued: the target rate limited us while %s; nothing was done; next try after %s",
+			during, nb.UTC().Format(time.RFC3339))
+	})
+	_ = a.emit(core.Receipt{CaseID: in.CaseID, StepID: in.StepID, Action: "effect.queued",
+		ActorType: "agent", ActorID: "dispatcher",
+		Data: map[string]any{"intent_key": core.Short(in.Key), "retry_after_seconds": int(wait.Round(time.Second) / time.Second),
+			"not_before": nb.UTC().Format(time.RFC3339), "why": "the target rate limited the request (" + during + "); nothing was done"}})
+	return dispatchOutcome{intent: st, verdict: "pending", note: st.Note}
+}
+
+// retryQueued sends a rate-limited intent again once its not-before time
+// has passed, through find-before-send. Before then it does nothing.
+func (a *App) retryQueued(in core.Intent, def StepDef) {
+	if time.Now().Before(in.NotBefore) {
+		return
+	}
+	c, ok := a.Case(in.CaseID)
+	if !ok {
+		return
+	}
+	ad, spec, err := a.adapters.Resolve(in.Action)
+	if err != nil {
+		st, _ := a.ledger.Transition(in.Key, func(x *core.Intent) {
+			x.State = core.IntentInDoubt
+			x.Note = "a queued intent's adapter is no longer bound: " + err.Error()
+		})
+		a.settleOutcome(in.CaseID, def, dispatchOutcome{intent: st, verdict: "in_doubt", note: st.Note})
+		return
+	}
+	st, err := a.ledger.Transition(in.Key, func(x *core.Intent) {
+		x.NotBefore = time.Time{}
+		x.Note = "the target's Retry-After has passed: looking for our record before sending again"
+	})
+	if err != nil {
+		return
+	}
+	_ = a.emit(core.Receipt{CaseID: in.CaseID, StepID: in.StepID, Action: "effect.retried",
+		ActorType: "agent", ActorID: "reconciler",
+		Data: map[string]any{"intent_key": core.Short(in.Key), "attempt": st.Attempts,
+			"why": "the target's Retry-After has passed; find before send"}})
+	a.findThenSend(c, def, st, ad, spec, Envelope(in.Action, in.Args))
 }

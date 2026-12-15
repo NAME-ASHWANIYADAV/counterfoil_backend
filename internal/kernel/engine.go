@@ -78,11 +78,16 @@ func (a *App) reconcileStale() {
 	found := false
 	a.inflightMu.Lock()
 	for _, in := range a.ledger.Pending() {
-		if time.Since(in.Updated) <= a.cfg.SettleWait || a.inflight[in.Key] {
+		if a.inflight[in.Key] {
 			continue
 		}
 		tried := a.reconTried[in.Key]
-		if !tried.IsZero() && time.Since(tried) <= a.cfg.SettleWait {
+		if !in.NotBefore.IsZero() {
+			// Rate limited (I3): due at its not-before time, not before.
+			if time.Now().Before(in.NotBefore) {
+				continue
+			}
+		} else if time.Since(in.Updated) <= a.cfg.SettleWait || (!tried.IsZero() && time.Since(tried) <= a.cfg.SettleWait) {
 			continue
 		}
 		if !found || tried.Before(pickTried) {

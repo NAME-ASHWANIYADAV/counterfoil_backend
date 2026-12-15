@@ -27,6 +27,10 @@ type Fake struct {
 	SendCount int                        // number of Send calls
 	Lie       bool                       // Send replies 201 but stores nothing
 	LagCalls  int                        // ReadBack calls that still report not_applied
+	// SendErrs and FindErrs are returned, one per call and in order, by
+	// the next Send or Find calls; a Send that returns one stores nothing.
+	SendErrs []error
+	FindErrs []error
 
 	name string
 	seq  int
@@ -75,6 +79,11 @@ func (f *Fake) Count() int {
 func (f *Fake) Find(_ context.Context, in core.Intent) (adapters.Record, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if len(f.FindErrs) > 0 {
+		err := f.FindErrs[0]
+		f.FindErrs = f.FindErrs[1:]
+		return nil, false, err
+	}
 	rec, ok := f.Records[core.Short(in.Key)]
 	return rec, ok, nil
 }
@@ -83,6 +92,11 @@ func (f *Fake) Send(_ context.Context, in core.Intent) (adapters.Reply, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.SendCount++
+	if len(f.SendErrs) > 0 {
+		err := f.SendErrs[0]
+		f.SendErrs = f.SendErrs[1:]
+		return adapters.Reply{}, err
+	}
 	f.seq++
 	id := fmt.Sprintf("%s-%d", f.name, f.seq)
 	ref := core.Short(in.Key)

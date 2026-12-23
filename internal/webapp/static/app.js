@@ -61,3 +61,15 @@ document.addEventListener("keydown", function (e) {
   var box = document.querySelector('.chat .bar input[type=text]');
   if (box) { e.preventDefault(); box.focus(); }
 });
+
+// The page guide opens on a first visit; once closed, it stays closed on
+// that page (remembered per page in this browser only).
+(function () {
+  var g = document.querySelector("details.guide");
+  if (!g) return;
+  var key = "cfguide:" + (g.dataset.guide || "");
+  try { if (localStorage.getItem(key) === "closed") g.open = false; } catch (e) {}
+  g.addEventListener("toggle", function () {
+    try { localStorage.setItem(key, g.open ? "open" : "closed"); } catch (e) {}
+  });
+})();

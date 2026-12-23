@@ -47,6 +47,9 @@ func New(app *kernel.App) (*Server, error) {
 		"fdisplay":  kernel.FDisplay,
 		"short":     core.Short,
 		"hasPrefix": strings.HasPrefix,
+		"guide":     guideFor,
+		"blurb":     roleBlurb,
+		"tour":      tourOf,
 		"join":      strings.Join,
 		"inr": func(v any) string {
 			f, ok := v.(float64)
@@ -121,6 +124,7 @@ func (s *Server) takeFlash(r *http.Request) string {
 // ---------------------------------------------------------------- rendering
 
 type Page struct {
+	Name    string // template name, e.g. "case"
 	Title   string
 	Active  string
 	User    core.User
@@ -153,7 +157,7 @@ func (s *Server) modeBanner() ModeBanner {
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name, active, titleStr string, data any) {
 	u, _ := s.user(r)
 	// Templates receive already-filtered data (spec §6).
-	p := Page{Title: titleStr, Active: active, User: u, Flash: s.takeFlash(r),
+	p := Page{Name: name, Title: titleStr, Active: active, User: u, Flash: s.takeFlash(r),
 		Kill: s.app.Kill(), Partial: r.URL.Query().Get("partial") == "1", Data: s.filterFor(u, data),
 		Modes: s.modeBanner()}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "counterfoil",
+      "runtimeExecutable": "go",
+      "runtimeArgs": ["run", "./cmd/cfoil", "demo"],
+      "port": 7070
+    }
+  ]
+}

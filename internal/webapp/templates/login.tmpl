@@ -12,20 +12,16 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
   <div class="ghost" aria-hidden="true">COUNTERFOIL</div>
   <div class="login-grid">
     <div class="intro" data-reveal style="--i:0">
-      <div class="mark wm">COUNTER<span class="tear"></span><span class="leaf">FOIL</span></div>
-      <div class="tag">Named humans decide. Agents do the rest.<br>Done means confirmed<span class="enddot"></span></div>
-      <p>An agent-first HR services platform, shown in depth on employee exits. Every action
-      on another team's system runs under a warrant, and every state change leaves a
-      counterfoil — a hash-chained, countersigned receipt an auditor can re-check offline.</p>
-      <p><span class="claim">A reply is a claim; the record is the fact.</span> A step counts
-      as done only when the target system's own record confirms it.</p>
+      <h1 class="tag">Counterfoil does the HR follow-up work when someone joins or leaves TBO,
+      and proves every step was really done<span class="enddot"></span></h1>
+      {{template "howitworks" .}}
       <div class="tape" data-reveal style="--i:2">
-        <div class="tapehd"><span>The ledger, live</span><span>head {{short .Data.Head}}</span></div>
-        {{range .Data.Tape}}
+        <div class="tapehd"><span>Live record: every action is logged and numbered</span><span>latest {{short .Data.Head}}</span></div>
+        {{range .Data.Tape}}{{if ne .Action "step.status"}}
         <div class="taperow"><span class="seq">#{{printf "%04d" .Seq}}</span><span class="act">{{.Action}}{{if .CaseID}} — {{.CaseID}}{{end}}</span></div>
-        {{end}}
+        {{end}}{{end}}
       </div>
-      <p style="margin-top:18px;font-size:13px"><a href="/about">Read how Counterfoil decides</a></p>
+      <p style="margin-top:18px;font-size:13px"><a href="/about">More about Counterfoil</a> · <a href="/doctrine">How decisions are made</a></p>
     </div>
     <div class="cfcard" data-reveal style="--i:1">
       <div class="stubhd">
@@ -34,23 +30,38 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
       </div>
       <div class="tearline"></div>
       <div class="personas">
-        <h2>Continue as <span class="note" style="font-weight:400">— pick anyone; one click, no password</span></h2>
-        {{range .Data.Users}}
-        <form method="post" action="/login">
-          <input type="hidden" name="user" value="{{.ID}}">
-          <button class="persona">
-            <span class="av">{{slice .Name 0 1}}</span>
-            <span><span class="nm">{{.Name}}</span><br><span class="tt">{{.Title}}{{with index $.Data.Rows .ID}} · HRIS row {{.}}{{end}}</span></span>
-            <span class="rolechip {{if or (eq .Role "manager") (eq .Role "payroll")}}amber{{end}}">{{.Role}}</span>
+        <h2>Start here: walk one exit in four clicks</h2>
+        <p class="tourhint">Sign in as each person in turn. One click, no password.</p>
+        {{$t := tour .Data.Users}}
+        <ol class="tourpath">
+        {{range $i, $u := $t.Path}}
+        <li><form method="post" action="/login">
+          <input type="hidden" name="user" value="{{$u.ID}}">
+          <button class="persona{{if eq $i 0}} first{{end}}">
+            <span class="av">{{slice $u.Name 0 1}}</span>
+            <span><span class="nm">{{$u.Name}}</span><br><span class="tt">{{$u.Title}}{{with index $.Data.Rows $u.ID}} · HRIS row {{.}}{{end}}</span>{{with blurb $u.Role}}<br><span class="does">{{.}}</span>{{end}}</span>
+            <span class="rolechip {{if or (eq $u.Role "manager") (eq $u.Role "payroll")}}amber{{end}}">{{$u.Role}}</span>
           </button>
-        </form>
+        </form></li>
         {{end}}
+        </ol>
+        {{if $t.More}}<details class="moreroles">
+          <summary>More roles ({{len $t.More}})</summary>
+          {{range $t.More}}
+          <form method="post" action="/login">
+            <input type="hidden" name="user" value="{{.ID}}">
+            <button class="persona">
+              <span class="av">{{slice .Name 0 1}}</span>
+              <span><span class="nm">{{.Name}}</span><br><span class="tt">{{.Title}}{{with index $.Data.Rows .ID}} · HRIS row {{.}}{{end}}</span>{{with blurb .Role}}<br><span class="does">{{.}}</span>{{end}}</span>
+              <span class="rolechip {{if or (eq .Role "manager") (eq .Role "payroll")}}amber{{end}}">{{.Role}}</span>
+            </button>
+          </form>
+          {{end}}
+        </details>{{end}}
       </div>
-      <div class="stubft">This picker stands in for corporate single sign-on — an internal HR
-      platform has no self-registration: accounts are provisioned by HR and IT through the
-      onboarding journey, and identity comes from the company directory. PINs stand in for
-      the identity provider's re-login and are asked only at decisions, never here. All
-      people and data are synthetic.</div>
+      <div class="stubft">In a real company you would sign in with your work account; this picker
+      stands in for that. A PIN is asked only when you make a binding decision. All people and
+      data here are made up for the demo.</div>
     </div>
   </div>
 </div>

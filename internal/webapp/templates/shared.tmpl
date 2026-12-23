@@ -59,6 +59,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
       <a href="/audit" {{if eq .Active "audit"}}class="on"{{end}}><span class="dot"></span>Audit room</a>
     {{end}}
     <a href="/doctrine" {{if eq .Active "doctrine"}}class="on"{{end}}><span class="dot"></span>How decisions are made</a>
+    <a href="/about#how"><span class="dot"></span>New here? How it works</a>
   </nav>
   {{if and (ne .User.Role "leaver") (ne .User.Role "admin")}}
   <form class="sidesearch" action="/search" method="get">
@@ -73,11 +74,36 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
   </div>
 </aside>
 <div class="content">
-  {{if .User.ID}}<div class="modebar">{{if .Modes.Real}}<strong>Real systems:</strong> {{join .Modes.Real ", "}}{{if .Modes.Standin}} · <span class="sub">stand-in: {{join .Modes.Standin ", "}}</span>{{end}}{{else}}All systems are stand-ins ({{join .Modes.Standin ", "}}){{end}}{{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "it")}} · <a href="/adapters">Systems</a>{{end}}</div>{{end}}
+  {{if .User.ID}}<div class="modebar">{{if .Modes.Real}}<strong>Real systems:</strong> {{join .Modes.Real ", "}}{{if .Modes.Standin}} · <span class="sub">stand-in: {{join .Modes.Standin ", "}}</span>{{end}}{{else}}Demo mode: every outside system (IT tickets, email, e-signature, payroll) is a stand-in here{{end}}{{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "it")}} · <a href="/adapters">Systems</a>{{end}}</div>{{end}}
   {{if .Kill.On}}<div class="killbar">⏸ Kill switch is ON ({{.Kill.Scope}}) — the next action is blocked.
     <span class="sub">Clocks keep running: pausing agents never extends a legal deadline.</span></div>{{end}}
   {{if .Flash}}<div class="flash{{if hasPrefix .Flash "REFUSED"}} refuse{{end}}">{{.Flash}}</div>{{end}}
+  {{with guide .Name .Active}}<details class="guide" data-guide="{{$.Name}}" aria-label="About this page" open>
+    <summary>What is this page?</summary>
+    <p>{{.What}}</p>
+    <p class="try"><b>Try this:</b> {{.Try}}</p>
+  </details>{{end}}
 {{- end}}
+
+{{/* ---------------- the plain-language explainer (login, About) ---------------- */}}
+{{define "howitworks"}}
+<div class="how">
+  <div class="howdo">
+    <div><b>New joiner</b><span>laptop, email, seat and access card ready on day one</span></div>
+    <div><b>Offer letter</b><span>sent and signed online</span></div>
+    <div><b>Birthdays and anniversaries</b><span>greetings sent on the day</span></div>
+    <div><b>Leaving TBO</b><span>clearance from every team, then final pay</span></div>
+  </div>
+  <h2 class="howh">How it works</h2>
+  <ol class="howsteps">
+    <li><b>Someone asks.</b> An employee types in chat ("I want to resign"), or HR starts a new joiner.</li>
+    <li><b>Rules make the plan.</b> Fixed company rules work out dates, money and who must approve. The AI only helps write messages; it never decides.</li>
+    <li><b>People approve, Counterfoil does the work.</b> The manager approves, then Counterfoil raises the IT ticket, sends the email, asks payroll, and so on.</li>
+    <li><b>It checks, then keeps a receipt.</b> It reads each system back to confirm the work really happened, and stores a numbered, signed receipt of every step. That receipt is the "counterfoil", like the stub you keep from a cheque book.</li>
+  </ol>
+  <p class="howif">If a system does not confirm, Counterfoil never guesses. The step goes to a person to check.</p>
+</div>
+{{end}}
 
 {{define "foot" -}}
 <footer class="appfoot">

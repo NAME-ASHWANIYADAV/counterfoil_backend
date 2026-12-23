@@ -10,7 +10,7 @@
   <div class="grid g3">
     <div class="card stat"><div class="v plain">{{$d.Seq}}</div>
       <div class="k">receipts · head <span class="hash" title="{{$d.Head}}">{{short $d.Head}}</span></div>
-      <div class="s">every receipt hashes itself and the one before; personal text never enters — hashes stand in</div></div>
+      <div class="s">every receipt hashes itself and the one before; personal text never enters, hashes stand in</div></div>
     <div class="card stat">
       <div class="v plain">{{if $d.Cp.UptoSeq}}#{{$d.Cp.UptoSeq}}{{else}}—{{end}}</div>
       <div class="k">last signer checkpoint</div>
@@ -29,7 +29,7 @@
   {{if $d.Checkpoints}}
   <div class="card tight">
     <div class="hd"><h2>Countersignatures</h2>
-      <span class="note">the separate signer's memory of the chain — it refuses to re-sign a rewritten past</span></div>
+      <span class="note">the separate signer's memory of the chain, it refuses to re-sign a rewritten past</span></div>
     <table class="t">
       <tr><th style="width:110px">Covers up to</th><th style="width:170px">Countersigned</th><th>Signer key</th><th>Signature</th></tr>
       {{range $d.Checkpoints}}
@@ -44,7 +44,7 @@
 
   {{if $d.Checks}}
   <div class="card tight">
-    <div class="hd"><h2>Offline verifier — 10 checks</h2><span class="note">run {{timefmt $d.CheckedAt}} on the exported bundle (same code as cmd/verify-audit)</span></div>
+    <div class="hd"><h2>Offline verifier, 10 checks</h2><span class="note">run {{timefmt $d.CheckedAt}} on the exported bundle (same code as cmd/verify-audit)</span></div>
     <table class="t">
       <tr><th style="width:40px">#</th><th>Check</th><th style="width:86px">Result</th><th>Detail</th></tr>
       {{range $d.Checks}}

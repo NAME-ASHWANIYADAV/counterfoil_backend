@@ -8,7 +8,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23014693'/%3E%3Cpath d='M10 7h12v18H10z' fill='%23fff'/%3E%3Cg fill='%23014693'%3E%3Ccircle cx='10' cy='10' r='1.6'/%3E%3Ccircle cx='10' cy='16' r='1.6'/%3E%3Ccircle cx='10' cy='22' r='1.6'/%3E%3C/g%3E%3C/svg%3E">
 </head><body>
 <div class="login">
-  <div class="loginband"><span class="mark wm">COUNTER<span class="tear"></span><span class="leaf">FOIL</span></span><span class="note">An HR services platform — VoyageHack 4.0 working demo</span></div>
+  <div class="loginband"><span class="mark wm">COUNTER<span class="tear"></span><span class="leaf">FOIL</span></span><span class="note">An HR services platform, VoyageHack 4.0 working demo</span></div>
   <div class="ghost" aria-hidden="true">COUNTERFOIL</div>
   <div class="login-grid">
     <div class="intro" data-reveal style="--i:0">
@@ -18,7 +18,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
       <div class="tape" data-reveal style="--i:2">
         <div class="tapehd"><span>Live record: every action is logged and numbered</span><span>latest {{short .Data.Head}}</span></div>
         {{range .Data.Tape}}{{if ne .Action "step.status"}}
-        <div class="taperow"><span class="seq">#{{printf "%04d" .Seq}}</span><span class="act">{{.Action}}{{if .CaseID}} — {{.CaseID}}{{end}}</span></div>
+        <div class="taperow"><span class="seq">#{{printf "%04d" .Seq}}</span><span class="act">{{.Action}}{{if .CaseID}}, {{.CaseID}}{{end}}</span></div>
         {{end}}{{end}}
       </div>
       <p style="margin-top:18px;font-size:13px"><a href="/about">More about Counterfoil</a> · <a href="/doctrine">How decisions are made</a></p>

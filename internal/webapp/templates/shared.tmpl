@@ -19,54 +19,54 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
   </div>
   <nav class="nav">
     {{if eq .User.Role "leaver"}}
-      <a href="/chat" {{if eq .Active "chat"}}class="on"{{end}}><span class="dot"></span>Chat</a>
-      <a href="/myexit" {{if eq .Active "myexit"}}class="on"{{end}}><span class="dot"></span>My exit</a>
+      <a href="/chat" {{if eq .Active "chat"}}class="on"{{end}}>Chat</a>
+      <a href="/myexit" {{if eq .Active "myexit"}}class="on"{{end}}>My exit</a>
     {{end}}
     {{if or (eq .User.Role "manager") (eq .User.Role "payroll") (eq .User.Role "admin") (eq .User.Role "it")}}
-      <a href="/work" {{if eq .Active "work"}}class="on"{{end}}><span class="dot"></span>Your work</a>
+      <a href="/work" {{if eq .Active "work"}}class="on"{{end}}>Your work</a>
     {{end}}
     {{if and (ne .User.Role "leaver") (ne .User.Role "admin") (ne .User.Role "it")}}
-      <a href="/cases" {{if eq .Active "cases"}}class="on"{{end}}><span class="dot"></span>Cases</a>
-      <a href="/people" {{if eq .Active "people"}}class="on"{{end}}><span class="dot"></span>People</a>
-      <a href="/clocks" {{if eq .Active "clocks"}}class="on"{{end}}><span class="dot"></span>Clocks</a>
+      <a href="/cases" {{if eq .Active "cases"}}class="on"{{end}}>Cases</a>
+      <a href="/people" {{if eq .Active "people"}}class="on"{{end}}>People</a>
+      <a href="/clocks" {{if eq .Active "clocks"}}class="on"{{end}}>Clocks</a>
     {{end}}
     {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "auditor") (eq .User.Role "manager") (eq .User.Role "admin")}}
-      <a href="/readiness" {{if eq .Active "readiness"}}class="on"{{end}}><span class="dot"></span>Joiner readiness</a>
+      <a href="/readiness" {{if eq .Active "readiness"}}class="on"{{end}}>Joiner readiness</a>
     {{end}}
     {{if or (eq .User.Role "payroll") (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
-      <a href="/clearance" {{if eq .Active "clearance"}}class="on"{{end}}><span class="dot"></span>Exit clearance</a>
+      <a href="/clearance" {{if eq .Active "clearance"}}class="on"{{end}}>Exit clearance</a>
     {{end}}
     {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
-      <a href="/milestones" {{if eq .Active "milestones"}}class="on"{{end}}><span class="dot"></span>Milestones</a>
-      <a href="/rules" {{if eq .Active "rules"}}class="on"{{end}}><span class="dot"></span>Rules</a>
+      <a href="/milestones" {{if eq .Active "milestones"}}class="on"{{end}}>Milestones</a>
+      <a href="/rules" {{if eq .Active "rules"}}class="on"{{end}}>Rules</a>
     {{end}}
     {{if or (eq .User.Role "hrops") (eq .User.Role "payroll") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
-      <a href="/indoubt" {{if eq .Active "indoubt"}}class="on"{{end}}><span class="dot"></span>In doubt</a>
+      <a href="/indoubt" {{if eq .Active "indoubt"}}class="on"{{end}}>In doubt</a>
     {{end}}
     {{if and (ne .User.Role "leaver") (ne .User.Role "admin") (ne .User.Role "it")}}<div class="navdiv"></div>
-      <a href="/dashboard" {{if eq .Active "dashboard"}}class="on"{{end}}><span class="dot"></span>Dashboard</a>
+      <a href="/dashboard" {{if eq .Active "dashboard"}}class="on"{{end}}>Dashboard</a>
     {{end}}
     {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin")}}
-      <a href="/admin" {{if eq .Active "admin"}}class="on"{{end}}><span class="dot"></span>Controls &amp; drills</a>
+      <a href="/admin" {{if eq .Active "admin"}}class="on"{{end}}>Controls &amp; drills</a>
     {{end}}
     {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "it")}}
-      <a href="/adapters" {{if eq .Active "adapters"}}class="on"{{end}}><span class="dot"></span>Systems</a>
+      <a href="/adapters" {{if eq .Active "adapters"}}class="on"{{end}}>Systems</a>
     {{end}}
     {{if or (eq .User.Role "payroll") (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
-      <a href="/mandates" {{if eq .Active "mandates"}}class="on"{{end}}><span class="dot"></span>Mandates</a>
+      <a href="/mandates" {{if eq .Active "mandates"}}class="on"{{end}}>Mandates</a>
     {{end}}
     {{if or (eq .User.Role "auditor") (eq .User.Role "hradmin") (eq .User.Role "hrops")}}
-      <a href="/audit" {{if eq .Active "audit"}}class="on"{{end}}><span class="dot"></span>Audit room</a>
+      <a href="/audit" {{if eq .Active "audit"}}class="on"{{end}}>Audit room</a>
     {{end}}
-    <a href="/doctrine" {{if eq .Active "doctrine"}}class="on"{{end}}><span class="dot"></span>How decisions are made</a>
-    <a href="/about#how"><span class="dot"></span>New here? How it works</a>
+    <a href="/doctrine" {{if eq .Active "doctrine"}}class="on"{{end}}>How decisions are made</a>
+    <a href="/about#how">New here? How it works</a>
   </nav>
   {{if and (ne .User.Role "leaver") (ne .User.Role "admin")}}
   <form class="sidesearch" action="/search" method="get">
     <input type="search" name="q" placeholder="Search the record" aria-label="Search">
   </form>
   {{end}}
-  <div class="stamp">Design-stage prototype on synthetic data and our own stand-in systems — not TBO's mocks. Done means confirmed.</div>
+  <div class="stamp">Design-stage prototype on synthetic data and our own stand-in systems, not TBO's mocks. Done means confirmed.</div>
   <div class="foot">
     <div class="who">{{.User.Name}}</div>
     <div class="role">{{.User.Title}}</div>
@@ -75,7 +75,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
 </aside>
 <div class="content">
   {{if .User.ID}}<div class="modebar">{{if .Modes.Real}}<strong>Real systems:</strong> {{join .Modes.Real ", "}}{{if .Modes.Standin}} · <span class="sub">stand-in: {{join .Modes.Standin ", "}}</span>{{end}}{{else}}Demo mode: every outside system (IT tickets, email, e-signature, payroll) is a stand-in here{{end}}{{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "it")}} · <a href="/adapters">Systems</a>{{end}}</div>{{end}}
-  {{if .Kill.On}}<div class="killbar">⏸ Kill switch is ON ({{.Kill.Scope}}) — the next action is blocked.
+  {{if .Kill.On}}<div class="killbar">Kill switch is ON ({{.Kill.Scope}}), the next action is blocked.
     <span class="sub">Clocks keep running: pausing agents never extends a legal deadline.</span></div>{{end}}
   {{if .Flash}}<div class="flash{{if hasPrefix .Flash "REFUSED"}} refuse{{end}}">{{.Flash}}</div>{{end}}
   {{with guide .Name .Active}}<details class="guide" data-guide="{{$.Name}}" aria-label="About this page" open>
@@ -120,7 +120,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
 {{define "tracker"}}
 <div class="track"><div class="lane">
   {{range .Steps}}
-  <div class="tstep" title="{{.N}} · {{.Title}}{{if .Note}} — {{.Note}}{{end}}">
+  <div class="tstep" title="{{.N}} · {{.Title}}{{if .Note}}, {{.Note}}{{end}}">
     <div class="bar {{if or (eq .Status "done") (eq .Status "skipped")}}fill{{end}}"></div>
     {{if .Checked}}<div class="tcheck">✓</div>{{end}}
     <div class="tnode
@@ -165,11 +165,11 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
     <div class="due">{{fdisplay .O.DueDate}}{{if and (ne .O.Status "closed") (ge .DaysLeft 0)}} <span class="note">({{.DaysLeft}}d)</span>{{end}}</div>
     <div class="trace">{{.Trace}}</div>
     <div class="trace">{{.O.Basis}} {{if .O.NeedsLegalConfirmation}}<span class="legal">needs_legal_confirmation</span>{{end}}</div>
-    <div class="trace">Closes only on <b>{{.O.ClosesOnAction}}</b> at evidence <span class="ev ev-{{.O.EvidenceRequired}}">{{.O.EvidenceRequired}}</span>{{if .O.ClosedBy}} — closed by receipt #{{.O.ClosedBy}}{{end}}</div>
+    <div class="trace">Closes only on <b>{{.O.ClosesOnAction}}</b> at evidence <span class="ev ev-{{.O.EvidenceRequired}}">{{.O.EvidenceRequired}}</span>{{if .O.ClosedBy}}, closed by receipt #{{.O.ClosedBy}}{{end}}</div>
   </div>
   {{end}}
 </div>
-{{else}}<div class="empty">No clocks yet — they start at acceptance (step 6).</div>{{end}}
+{{else}}<div class="empty">No clocks yet, they start at acceptance (step 6).</div>{{end}}
 {{end}}
 
 {{/* ---------------- receipts table ---------------- */}}

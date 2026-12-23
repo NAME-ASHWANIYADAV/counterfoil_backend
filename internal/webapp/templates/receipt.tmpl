@@ -1,7 +1,7 @@
 {{define "receipt"}}{{template "head" .}}
 {{$d := .Data}}
 <div class="topbar"><h1>Receipt #{{$d.R.Seq}}</h1>
-  <span class="crumb">one counterfoil, in full — its hash recomputed in front of you on this request</span></div>
+  <span class="crumb">one counterfoil, in full, its hash recomputed in front of you on this request</span></div>
 <main id="main">
 <div class="rcptwrap">
   <div class="card rcptdoc">
@@ -24,8 +24,8 @@
         <div class="hop"><div class="k">hashes to</div>
           <span class="hash" title="{{$d.R.Hash}}">{{short $d.R.Hash}}</span></div>
         <div class="hop verdict">
-          {{if $d.Match}}<span class="pill p-done">recomputed just now — it matches</span>
-          {{else}}<span class="pill p-breached">recomputed just now — MISMATCH</span>{{end}}
+          {{if $d.Match}}<span class="pill p-done">recomputed just now, it matches</span>
+          {{else}}<span class="pill p-breached">recomputed just now, MISMATCH</span>{{end}}
         </div>
       </div>
       <div class="note" style="margin-top:6px">{{$d.CoverNote}}.</div>

@@ -1,7 +1,7 @@
 {{define "doctrine"}}{{template "head" .}}
 {{$d := .Data}}
 <div class="topbar"><h1>How Counterfoil decides</h1>
-  <span class="crumb">the rules of the house, read from this instance's own configuration — not a brochure</span></div>
+  <span class="crumb">the rules of the house, read from this instance's own configuration, not a brochure</span></div>
 <main id="main">
 <div class="stack">
 
@@ -9,12 +9,12 @@
     <div class="hd"><h2>The one idea</h2></div>
     <div class="bd" style="max-width:72ch">
       <p style="margin-top:0"><b>A reply is a claim; the record is the fact.</b> Every HR action on
-      another team's system runs under a warrant — who asked, under which rule and, for reserved
-      decisions, a named person's signed approval of exactly that request — and a step counts as
+      another team's system runs under a warrant, who asked, under which rule and, for reserved
+      decisions, a named person's signed approval of exactly that request, and a step counts as
       done only when the target system's own record confirms it. Every state change leaves a
       counterfoil: a hash-chained, countersigned receipt an auditor can re-check offline.</p>
       <p style="margin-bottom:0">An agent's message cannot close anything. A success reply cannot.
-      A timeout cannot. The kill switch cannot — pausing agents never extends a legal deadline.</p>
+      A timeout cannot. The kill switch cannot, pausing agents never extends a legal deadline.</p>
     </div>
   </div>
 
@@ -25,13 +25,13 @@
         <table class="t">
           <tr><th style="width:120px">Level</th><th>Meaning</th><th style="width:190px">What it may close</th></tr>
           <tr><td><span class="ev ev-attributed">attributed</span></td>
-            <td>the target's own record carries <b>our</b> reference — proof our request did this</td>
+            <td>the target's own record carries <b>our</b> reference, proof our request did this</td>
             <td>anything, money clocks included</td></tr>
           <tr><td><span class="ev ev-observed">observed</span></td>
             <td>the end state is right, but cannot be tied to our request</td>
             <td>convergent state changes (disable, revoke)</td></tr>
           <tr><td><span class="ev ev-reply_only">reply_only</span></td>
-            <td>only the target's reply claims success — nothing to read back</td>
+            <td>only the target's reply claims success, nothing to read back</td>
             <td class="note">never a money clock; declared and justified per effect</td></tr>
           <tr><td><span class="ev ev-internal">internal</span></td>
             <td>the fact lives in our own ledger (a decision, a computation)</td>
@@ -43,14 +43,14 @@
       <div class="hd"><h2>The warrant path</h2><span class="note">every external effect, in order</span></div>
       <div class="bd">
         <ol class="warrantpath">
-          <li>Policy gate — reserved list, kill switch, mandate hash check</li>
-          <li>Intent ledger — PENDING, synced to disk before any bytes leave</li>
-          <li>Send once — with <span class="mono">Idempotency-Key</span> and <span class="mono">X-Client-Ref</span></li>
+          <li>Policy gate, reserved list, kill switch, mandate hash check</li>
+          <li>Intent ledger, PENDING, synced to disk before any bytes leave</li>
+          <li>Send once, with <span class="mono">Idempotency-Key</span> and <span class="mono">X-Client-Ref</span></li>
           <li>Read back the target's own record, by our reference</li>
-          <li>Done at its evidence level — or IN DOUBT, to a named person</li>
+          <li>Done at its evidence level, or IN DOUBT, to a named person</li>
         </ol>
         <div class="note">A crash between send and commit is reconciled on restart by reading the
-        target, never by resending blindly. A changed request after approval — one rupee added —
+        target, never by resending blindly. A changed request after approval, one rupee added,
         fails the mandate's hash check and is refused, with a receipt.</div>
       </div>
     </div>
@@ -58,7 +58,7 @@
 
   <div class="card tight">
     <div class="hd"><h2>Reserved decisions</h2>
-      <span class="note">{{len $d.Reserved}} on this instance — the floor can be added to, never removed</span></div>
+      <span class="note">{{len $d.Reserved}} on this instance, the floor can be added to, never removed</span></div>
     <table class="t">
       <tr><th style="width:80px">ID</th><th>Decision</th><th style="width:150px">Guarded action</th>
         <th style="width:120px">Approver role</th><th style="width:90px"></th></tr>
@@ -98,7 +98,7 @@
         <span class="note">a service line activates only as data, only past these</span></div>
       <div class="bd">
         <ul class="refuselist">
-          <li>An approval decided by silence or by timeout — forbidden outright</li>
+          <li>An approval decided by silence or by timeout, forbidden outright</li>
           <li>A reserved effect that does not sit under its approval step</li>
           <li>An external effect with no read-back declaration and no justification</li>
           <li>An approval that could complete without a named person</li>

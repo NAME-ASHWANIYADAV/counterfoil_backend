@@ -1,6 +1,6 @@
 {{define "people"}}{{template "head" .}}
 <div class="topbar"><h1>People</h1>
-  <span class="crumb">the synthetic workforce — each profile reads the target systems' own records, live</span></div>
+  <span class="crumb">the synthetic workforce, each profile reads the target systems' own records, live</span></div>
 <main id="main">
 <div class="card tight">
   <div class="hd"><h2>Employees</h2>
@@ -18,7 +18,7 @@
       <td class="num">{{if .ShowLeave}}{{printf "%.1f" .E.LeaveBalanceDays}}{{else}}<span class="note">—</span>{{end}}</td>
       <td>{{if .Case}}
         <a href="/cases/{{.Case.ID}}"><span class="pill {{if eq (printf "%s" .Case.Status) "open"}}p-running{{else}}p-done{{end}}">{{.Case.ID}} · {{.CaseDone}}/{{.CaseAll}} steps</span></a>
-      {{else}}<span class="note">active — no exit on record</span>{{end}}</td>
+      {{else}}<span class="note">active, no exit on record</span>{{end}}</td>
     </tr>
     {{end}}
   </table>

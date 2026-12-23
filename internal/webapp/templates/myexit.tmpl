@@ -1,6 +1,6 @@
 {{define "myexit"}}{{template "head" .}}
 {{$d := .Data}}
-<div class="topbar"><h1>My exit — {{$d.C.C.ID}}</h1>
+<div class="topbar"><h1>My exit, {{$d.C.C.ID}}</h1>
   <span class="crumb">every line below comes from a receipt; questions go to <a href="/chat">the assistant</a></span></div>
 <main id="main" data-live="1">{{template "myexit-main" .}}</main>
 {{template "foot" .}}{{end}}
@@ -14,7 +14,7 @@
     <div class="sitem"><div class="v">{{$c.StepsDone}}<span class="of">/{{$c.StepsAll}}</span></div><div class="k">steps done</div></div>
     <div class="sitem"><div class="v">{{$d.ClocksClosed}}<span class="of">/{{$d.ClocksAll}}</span></div><div class="k">clocks closed on evidence</div></div>
     <div class="sitem"><div class="v">{{$d.Attributed}}</div><div class="k">effects confirmed in the other system's own records</div></div>
-    <div class="sitem {{if $d.InDoubt}}warn{{end}}"><div class="v">{{$d.InDoubt}}</div><div class="k">in doubt — with a named person</div></div>
+    <div class="sitem {{if $d.InDoubt}}warn{{end}}"><div class="v">{{$d.InDoubt}}</div><div class="k">in doubt, with a named person</div></div>
     <div class="sitem wide">
       {{if $c.C.BoundLWD}}<div class="v" style="font-size:15px">{{fdisplay $c.C.BoundLWD}}</div><div class="k">last working day, fixed by {{$d.ApproverName}}'s mandate</div>
       {{else}}<div class="v" style="font-size:15px">—</div><div class="k">last working day: awaiting your approver's decision</div>{{end}}
@@ -34,7 +34,7 @@
         <span class="pill p-{{$d.Next.Status}}" style="margin-left:auto">{{$d.Next.Status}}</span>
       </div>
       {{else}}
-      <div class="note">Nothing is pending. {{if eq (printf "%s" $c.C.Status) "closed"}}Your case is closed — the closure
+      <div class="note">Nothing is pending. {{if eq (printf "%s" $c.C.Status) "closed"}}Your case is closed, the closure
       statement is on the passbook below, and your documents remain available.{{end}}</div>
       {{end}}
     </div>
@@ -48,7 +48,7 @@
 
   {{if $d.Tasks}}
   <div class="card">
-    <div class="hd"><h2>Waiting on you</h2><span class="note">optional means optional — declining is recorded, never punished</span></div>
+    <div class="hd"><h2>Waiting on you</h2><span class="note">optional means optional, declining is recorded, never punished</span></div>
     <div class="bd stack" style="gap:10px">
       {{range $d.Tasks}}
       <div style="display:flex;justify-content:space-between;gap:10px;align-items:center">
@@ -81,7 +81,7 @@
   </div>
 
   <div class="card tight">
-    <div class="hd stub"><h2>My passbook</h2><span class="note">no counterfoil, no claim — these lines are receipts, not messages</span></div>
+    <div class="hd stub"><h2>My passbook</h2><span class="note">no counterfoil, no claim, these lines are receipts, not messages</span></div>
     <div class="tearline"></div>
     <div class="bd">{{template "receipts" $c.Receipts}}</div>
   </div>

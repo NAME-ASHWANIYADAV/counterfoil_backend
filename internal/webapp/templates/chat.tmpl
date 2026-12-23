@@ -25,13 +25,13 @@
           {{if .Kind}}<span class="src">{{.Kind}}</span>{{end}}
         </div>
       {{else}}
-        <div class="msg bot">Hello {{$d.Emp.Name}} — ask me a policy question, check where your exit
+        <div class="msg bot">Hello {{$d.Emp.Name}}, ask me a policy question, check where your exit
         stands, or tell me you wish to resign. Every answer carries its source.
         <span class="src">src:rules · answers carry their citation</span></div>
       {{end}}
       {{if $d.Pending.Active}}
       <div class="msg card">
-        <b>Please confirm — this click is the formal tender.</b>
+        <b>Please confirm, this click is the formal tender.</b>
         <form method="post" action="/chat/confirm" style="margin-top:9px;display:flex;flex-direction:column;gap:9px">
           <div>You are submitting your resignation.</div>
           <label class="f">Requested last working day (the notice rule proposes the earliest date if left empty)
@@ -56,7 +56,7 @@
       <button class="btn">Send</button>
     </form>
   </div>
-  <div class="note" style="text-align:center">The assistant answers only from typed tools over the live record —
+  <div class="note" style="text-align:center">The assistant answers only from typed tools over the live record,
   model and tools are named under every reply, and anything it stages is yours to confirm.</div>
 </div>
 {{end}}

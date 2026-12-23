@@ -22,7 +22,7 @@
     </div>
 
     <div class="card">
-      <div class="hd"><h2>The targets' own records — read live on this request</h2>
+      <div class="hd"><h2>The targets' own records, read live on this request</h2>
         <span class="note">the same read the dispatcher's read-back performs</span></div>
       <div class="bd">
         <div class="liverecs">
@@ -33,7 +33,7 @@
               <div class="note" style="margin-top:6px">id <span class="hash">{{index $d.Dir "id"}}</span></div>
               {{with index $d.Dir "last_action_ref"}}{{if .}}<div class="note">last action ref <span class="hash">{{.}}</span></div>{{end}}{{end}}
             {{else if $d.DirNone}}<div><span class="pill p-pending">no account</span></div>
-              <div class="note" style="margin-top:6px">the directory holds no record for this address — read live; for a joiner this is the state before provisioning</div>
+              <div class="note" style="margin-top:6px">the directory holds no record for this address, read live; for a joiner this is the state before provisioning</div>
             {{else}}<div class="note">could not read the directory: {{$d.DirErr}}</div>{{end}}
           </div>
           <div class="liverec">
@@ -43,11 +43,11 @@
               <div class="note" style="margin-top:6px">card <span class="hash">{{index $d.Card "id"}}</span> · zones: {{index $d.Card "zones"}}</div>
               {{with index $d.Card "last_action_ref"}}{{if .}}<div class="note">last action ref <span class="hash">{{.}}</span></div>{{end}}{{end}}
             {{else if $d.CardNone}}<div><span class="pill p-pending">no card</span></div>
-              <div class="note" style="margin-top:6px">no card is on record for this person — read live</div>
+              <div class="note" style="margin-top:6px">no card is on record for this person, read live</div>
             {{else}}<div class="note">could not read the card system: {{$d.CardErr}}</div>{{end}}
           </div>
         </div>
-        <div class="note" style="margin-top:10px">These panels query the stand-in systems at page load — a disabled
+        <div class="note" style="margin-top:10px">These panels query the stand-in systems at page load, a disabled
         account or revoked card shows here the moment the target's record says so, with the reference that ties it
         to our request when one exists.</div>
       </div>
@@ -72,7 +72,7 @@
           and the employee themselves.</div>
           {{end}}
         {{else}}
-          <div class="note">No exit on record. An exit begins only with the employee's own tender in their chat —
+          <div class="note">No exit on record. An exit begins only with the employee's own tender in their chat,
           nothing here can open one on their behalf.</div>
         {{end}}
       </div>

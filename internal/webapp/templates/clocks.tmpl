@@ -1,7 +1,7 @@
 {{define "clocksboard"}}{{template "head" .}}
 {{$d := .Data}}
 <div class="topbar"><h1>Clocks</h1>
-  <span class="crumb">every statutory deadline on this instance — a reply cannot close one; only evidence at its declared level can</span></div>
+  <span class="crumb">every statutory deadline on this instance, a reply cannot close one; only evidence at its declared level can</span></div>
 <main id="main" data-live="1">{{template "clocksboard-main" .}}</main>
 {{template "foot" .}}{{end}}
 
@@ -31,13 +31,13 @@
           <div style="margin-top:3px"><span class="ev ev-{{.EvidenceRequired}}">{{.EvidenceRequired}}</span></div></td>
         <td><span class="pill p-{{.Status}}">{{.Status}}</span></td>
       </tr>
-      {{else}}<tr><td colspan="6" class="empty">No clock is running. Every obligation on record is closed — on evidence, not on a reply.</td></tr>
+      {{else}}<tr><td colspan="6" class="empty">No clock is running. Every obligation on record is closed, on evidence, not on a reply.</td></tr>
       {{end}}
     </table>
   </div>
 
   <div class="card tight">
-    <div class="hd stub"><h2>Closed — each by a receipt</h2><span class="note">{{len $d.Closed}} on record</span></div>
+    <div class="hd stub"><h2>Closed, each by a receipt</h2><span class="note">{{len $d.Closed}} on record</span></div>
     <div class="tearline"></div>
     <table class="t">
       <tr><th>Deadline</th><th style="width:110px">Was due</th><th style="width:120px">Case</th>

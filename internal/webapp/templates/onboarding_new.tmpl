@@ -1,7 +1,7 @@
 {{define "onboarding_new"}}{{template "head" .}}
 {{$d := .Data}}
 <div class="topbar"><h1>Start onboarding</h1>
-  <span class="crumb">the second service line on the same kernel — a case opens only from a signed offer, entered by a named person</span></div>
+  <span class="crumb">the second service line on the same kernel, a case opens only from a signed offer, entered by a named person</span></div>
 <main id="main">
 <div class="rcptwrap">
   {{if not $d.Active}}
@@ -9,7 +9,7 @@
     <b>The onboarding package is not active yet.</b>
     <div class="note" style="margin-top:6px">A service line activates only as data, only after its admission
     check passes, and only by <b>two named people</b>. Run the check and activate it in
-    <a href="/admin">Controls &amp; drills</a> — then come back here. Submitting below will be refused
+    <a href="/admin">Controls &amp; drills</a>, then come back here. Submitting below will be refused
     until then; the refusal is the platform working.</div>
   </div></div>
   {{end}}
@@ -23,7 +23,7 @@
         <label class="f">Title<input type="text" name="title" required placeholder="e.g. Product Analyst"></label>
         <label class="f">Reports to
           <select name="manager_id" required>
-            {{range $d.Managers}}<option value="{{.ID}}">{{.Name}} — {{.Title}}</option>{{end}}
+            {{range $d.Managers}}<option value="{{.ID}}">{{.Name}}, {{.Title}}</option>{{end}}
           </select></label>
         <label class="f">Location<input type="text" name="location" placeholder="e.g. Gurugram"></label>
         <label class="f">Monthly gross (INR)<input type="text" name="monthly_gross" required placeholder="e.g. 120000"></label>

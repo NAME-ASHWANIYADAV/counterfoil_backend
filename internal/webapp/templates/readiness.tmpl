@@ -1,6 +1,6 @@
 {{define "readiness"}}{{template "head" .}}
 <div class="topbar"><h1>Joiner readiness</h1>
-  <span class="crumb">{{if .Data.AdminView}}your seat and access-card rows — Counterfoil reads the sheet; it never writes your columns{{else}}each joiner's steps, as each system's own record shows them; the board fixes nothing{{end}}</span></div>
+  <span class="crumb">{{if .Data.AdminView}}your seat and access-card rows, Counterfoil reads the sheet; it never writes your columns{{else}}each joiner's steps, as each system's own record shows them; the board fixes nothing{{end}}</span></div>
 <main id="main" data-live="1">{{template "readiness-main" .}}</main>
 {{template "foot" .}}{{end}}
 

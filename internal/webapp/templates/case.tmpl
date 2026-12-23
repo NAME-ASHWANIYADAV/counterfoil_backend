@@ -1,6 +1,6 @@
 {{define "case"}}{{template "head" .}}
 {{$d := .Data}}
-<div class="topbar"><h1>{{$d.C.ID}} — {{$d.Emp.Name}}</h1>
+<div class="topbar"><h1>{{$d.C.ID}}, {{$d.Emp.Name}}</h1>
   <span class="crumb"><a href="/cases">← cases</a> · {{$d.C.Package}} · {{$d.Emp.ID}} · {{$d.Emp.Title}}</span></div>
 <main id="main" data-live="1">{{template "case-main" .}}</main>
 {{template "foot" .}}{{end}}
@@ -9,7 +9,7 @@
 {{$d := .Data}}
 <div class="stack">
   <div class="card">
-    <div class="hd"><h2>One journey — {{$d.StepsDone}} of {{$d.StepsAll}} steps done</h2>
+    <div class="hd"><h2>One journey, {{$d.StepsDone}} of {{$d.StepsAll}} steps done</h2>
       <span class="note">people hold the diamonds; ✓ = the other team's own system shows it done ·
       automated so far: <b>{{$d.Auto}}</b></span></div>
     {{template "tracker" $d}}
@@ -50,7 +50,7 @@
     </div>
     {{if $d.FF}}
     <div class="card" style="flex:.9">
-      <div class="hd"><h2>Final settlement — computed by rules</h2><span class="note">every line cited; a model never touches these numbers</span></div>
+      <div class="hd"><h2>Final settlement, computed by rules</h2><span class="note">every line cited; a model never touches these numbers</span></div>
       <div class="bd" style="padding:0"><table class="t">
         <tr><th>Line</th><th class="num" style="width:130px">Amount</th></tr>
         {{range $d.FF.Lines}}
@@ -64,7 +64,7 @@
   </div>
 
   <div class="card tight">
-    <div class="hd stub"><h2>Receipts — the counterfoils</h2>
+    <div class="hd stub"><h2>Receipts, the counterfoils</h2>
       <span class="note">hash-chained in order; export and re-check them offline in the audit room</span></div>
     <div class="tearline"></div>
     <div class="bd">{{template "receipts" $d.Receipts}}</div>

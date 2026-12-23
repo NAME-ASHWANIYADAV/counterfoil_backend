@@ -15,7 +15,7 @@
 
   <div style="flex:1" class="stack">
     <div class="bound card">
-      <div class="hd">What your signature binds — exactly this, nothing else</div>
+      <div class="hd">What your signature binds, exactly this, nothing else</div>
       <div class="bd" style="padding:0">
         <table class="t facts">
           {{range $d.Args}}<tr><td>{{.K}}</td><td><b>{{.V}}</b></td></tr>{{end}}
@@ -40,12 +40,12 @@
             <input type="checkbox" name="notice_buyout" {{range $d.Args}}{{if eq .K "notice buyout"}}{{if eq .V "true"}}checked{{end}}{{end}}{{end}}> agreed</span>
           </label>
         </div>
-        <div class="note">Editing a field changes the request hash — you approve what you see, not what was asked.</div>
+        <div class="note">Editing a field changes the request hash, you approve what you see, not what was asked.</div>
         {{end}}
         <div class="row" style="gap:12px;align-items:flex-end">
           <label class="f">Re-authenticate to sign (demo IdP: your PIN)
             <input type="password" name="pin" placeholder="PIN" autocomplete="off" style="width:120px">
-            <span class="note">demo PIN for {{.User.Name}}: <b class="mono">{{.User.PIN}}</b> — stands in
+            <span class="note">demo PIN for {{.User.Name}}: <b class="mono">{{.User.PIN}}</b>, stands in
             for your identity provider's re-login; the nonce it would carry is the request hash above</span>
           </label>
           <label class="f" style="flex:1">Reason (required to reject)
@@ -53,7 +53,7 @@
           </label>
         </div>
         <div style="display:flex;gap:10px">
-          <button class="btn amber" name="decision" value="approve">Approve — sign exactly this</button>
+          <button class="btn amber" name="decision" value="approve">Approve, sign exactly this</button>
           <button class="btn ghost" name="decision" value="reject">Reject</button>
         </div>
         <div class="note">Approving mints a single-use mandate bound to the hash above, valid 45 minutes.

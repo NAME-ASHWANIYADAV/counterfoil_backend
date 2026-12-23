@@ -20,7 +20,7 @@ import (
 type Router struct {
 	app      *App
 	ai       *AIClient // Claude — the provider (CFOIL_AI_API_KEY)
-	apiKey   string    // Anthropic — optional alternative for drafting only
+	apiKey   string    // legacy drafting-only key (ANTHROPIC_API_KEY)
 	model    string
 	endpoint string
 	client   *http.Client

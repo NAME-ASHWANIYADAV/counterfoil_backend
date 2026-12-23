@@ -46,10 +46,9 @@ type AIClient struct {
 // NewAIClient returns nil when no key is configured — the caller shows
 // rules-only surfaces and says so. Nothing here pretends.
 func NewAIClient(a *App) *AIClient {
+	// Only the product's own key enables it: a stray ANTHROPIC_API_KEY in
+	// the server's environment (a developer's, say) is never borrowed.
 	key := os.Getenv("CFOIL_AI_API_KEY")
-	if key == "" {
-		key = os.Getenv("ANTHROPIC_API_KEY")
-	}
 	if key == "" {
 		return nil
 	}
@@ -193,9 +192,6 @@ func (ai *AIClient) create(model string, params anthropic.MessageNewParams) (*an
 		}
 		return nil, fmt.Errorf("%w: %v", errRetriable, err)
 	}
-	if msg.StopReason == anthropic.StopReasonRefusal {
-		return nil, fmt.Errorf("the model declined this request")
-	}
 	return msg, nil
 }
 
@@ -213,14 +209,19 @@ func (ai *AIClient) callMetered(purpose string, params anthropic.MessageNewParam
 	if err != nil {
 		return nil, err
 	}
+	// Receipt first, refusal or not: a declined call is still billed.
 	if ai.app != nil {
 		_ = ai.app.emit(core.Receipt{
 			Action: "model.call", ActorType: "agent", ActorID: "ai-service",
 			Data: map[string]any{"provider": "anthropic", "model": string(msg.Model),
 				"tokens":        float64(msg.Usage.InputTokens + msg.Usage.OutputTokens),
 				"input_tokens":  float64(msg.Usage.InputTokens),
-				"output_tokens": float64(msg.Usage.OutputTokens), "purpose": purpose},
+				"output_tokens": float64(msg.Usage.OutputTokens),
+				"stop_reason":   string(msg.StopReason), "purpose": purpose},
 		})
+	}
+	if msg.StopReason == anthropic.StopReasonRefusal {
+		return nil, fmt.Errorf("the model declined this request")
 	}
 	return msg, nil
 }

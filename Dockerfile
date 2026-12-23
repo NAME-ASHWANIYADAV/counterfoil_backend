@@ -6,7 +6,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cfoil ./cmd/cfoil
 
 FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 10001 app
+RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 1000 app
 WORKDIR /app
 # The demo reads extensions/, policy/, rules/, integrations/ and the web
 # templates from the repo root at runtime.

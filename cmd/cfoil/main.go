@@ -17,6 +17,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -416,17 +418,19 @@ func demoMain(args []string) error {
 	if p := os.Getenv("PORT"); p != "" {
 		port = p
 	}
-	// The demo's Connect HMAC key: a fixed demo value, used only when none
-	// is set, shared with the stand-ins through the environment. It
-	// guards nothing real.
-	if os.Getenv("CFOIL_DOCUSIGN_CONNECT_HMAC") == "" {
-		_ = os.Setenv("CFOIL_DOCUSIGN_CONNECT_HMAC", "demo-connect-key")
+	// The demo's Connect HMAC key and reference key, used only when none
+	// is set: random per data directory, kept in it (0600) so a restart
+	// still finds the records it made, and shared with the stand-ins
+	// through the environment. Every other command needs them from the
+	// environment.
+	keys, err := demoKeys(dataRoot)
+	if err != nil {
+		return err
 	}
-	// The demo's key for the references real adapters put on records
-	// (CFOIL_REF_HMAC_KEY): a fixed demo value, only when none is set and
-	// only in the demo. Every other command needs it from the environment.
-	if os.Getenv("CFOIL_REF_HMAC_KEY") == "" {
-		_ = os.Setenv("CFOIL_REF_HMAC_KEY", "demo-ref-key")
+	for name, v := range keys {
+		if os.Getenv(name) == "" {
+			_ = os.Setenv(name, v)
+		}
 	}
 	if os.Getenv("CFOIL_ESIGN_CONNECT_URL") == "" {
 		_ = os.Setenv("CFOIL_ESIGN_CONNECT_URL", "http://127.0.0.1:"+port+"/hooks/docusign")
@@ -572,4 +576,27 @@ func personasMain(args []string) error {
 	}, "", "  ")
 	fmt.Println(string(out))
 	return nil
+}
+
+// demoKeys returns the demo's random keys for this data directory,
+// creating them on first use.
+func demoKeys(dataRoot string) (map[string]string, error) {
+	path := filepath.Join(dataRoot, "demo-keys.json")
+	keys := map[string]string{}
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &keys) == nil &&
+		keys["CFOIL_DOCUSIGN_CONNECT_HMAC"] != "" && keys["CFOIL_REF_HMAC_KEY"] != "" {
+		return keys, nil
+	}
+	for _, name := range []string{"CFOIL_DOCUSIGN_CONNECT_HMAC", "CFOIL_REF_HMAC_KEY"} {
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			return nil, err
+		}
+		keys[name] = hex.EncodeToString(b)
+	}
+	if err := os.MkdirAll(dataRoot, 0o700); err != nil {
+		return nil, err
+	}
+	b, _ := json.Marshal(keys)
+	return keys, os.WriteFile(path, b, 0o600)
 }

@@ -21,6 +21,20 @@ decisions, a named person's signed approval of exactly that request — and a st
 done only when the *target system's own record* confirms it. Every state transition leaves
 a *counterfoil*: a hash-chained, countersigned receipt that an auditor can re-check offline.
 
+## Links
+
+| What | Where |
+|---|---|
+| Live product | https://counterfoilfrontend.vercel.app/ (pick a demo persona at sign-in; [DEMO.md](DEMO.md) is the walkthrough) |
+| Demo video, 5 min | https://youtu.be/M0mzLsTeiVQ |
+| Backend (this repo) | https://github.com/NAME-ASHWANIYADAV/counterfoil_backend |
+| Frontend (Vercel proxy and interface source) | https://github.com/NAME-ASHWANIYADAV/counterfoil_frontend |
+| Supporting documents | https://drive.google.com/drive/folders/1Q_Paoa6xi_gj_ZQvONxMux9wcd7sG9uD |
+
+Every person, employee record and vendor system in the demo is synthetic. The other
+teams' systems are stand-ins we built from each vendor's public API docs; connecting
+TBO's real accounts is the next step.
+
 ## Run it
 
 Requirements: Go 1.24+ on Windows, macOS or Linux. No database, no Node, no external

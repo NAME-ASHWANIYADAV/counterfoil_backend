@@ -44,7 +44,7 @@ about seven minutes. Sign-in is a demo persona picker; PINs (in
 are asked only at decisions.
 
 To enable the AI agent, copy [.env.example](.env.example) to `.env` and set
-`CFOIL_AI_API_KEY` (a Google Gemini API key). Without it the product runs whole on
+`CFOIL_AI_API_KEY` (an Anthropic Claude API key). Without it the product runs whole on
 rules — and says so.
 
 Useful commands:
@@ -160,12 +160,12 @@ configured, that place is a real tool-calling agent, not a text box:
   forbidden resolution. The card shows what actually ran, step by step, and says in
   bold: a named person decides; a draft resolves nothing.
 
-The provider is the **Google Gemini API** (`CFOIL_AI_API_KEY` in `.env`; see
-[.env.example](.env.example)). The models were chosen from the provider's live model
-list by *measured* capability on this product's needs — verified function calling, a
-grounded tool round-trip, schema-constrained JSON, interactive latency — not by version
-number: primary `gemini-2.5-flash`, fallback `gemini-3.5-flash-lite` on rate limits and
-5xx (both overridable via `CFOIL_AI_MODEL` / `CFOIL_AI_MODEL_FALLBACK`). The key is read
+The provider is **Anthropic Claude**, called through the official Go SDK
+(`CFOIL_AI_API_KEY` in `.env`; see [.env.example](.env.example)). The default model is
+`claude-haiku-5-5` at low effort: the cheapest current Claude model, and enough for
+this product's needs (typed tool calls, a grounded tool round-trip, schema-constrained
+JSON at interactive latency). `CFOIL_AI_MODEL`, `CFOIL_AI_MODEL_FALLBACK` and
+`CFOIL_AI_EFFORT` override it. The key is read
 server-side, travels only in a request header, and never appears in a URL, a log, a
 template, a receipt or this repository.
 
@@ -312,7 +312,7 @@ cmd/verify-audit     the offline verifier
 internal/core        canonical JSON + hashing, JSONL stores, receipt chain, intent ledger
 internal/kernel      policy gate & mandates, rules & clocks, dispatcher & read-back,
                      step engine, packages & admission check, canaries, model router,
-                     the AI service (Gemini client, tool-calling loop, receipts)
+                     the AI service (Claude client, tool-calling loop, receipts)
 internal/webapp      the product surface (server-rendered; one CSS file; no JS framework)
 internal/mocksrv     TargetSys stand-ins with lie modes
 internal/hris        Darwinbox stand-in: xlsx reader, parsing, quality report, API

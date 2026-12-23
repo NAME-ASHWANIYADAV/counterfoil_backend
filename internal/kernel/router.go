@@ -19,7 +19,7 @@ import (
 // whole — nothing pretends: surfaces say "rules" or "model" truthfully.
 type Router struct {
 	app      *App
-	ai       *AIClient // Gemini — the primary provider (CFOIL_AI_API_KEY)
+	ai       *AIClient // Claude — the provider (CFOIL_AI_API_KEY)
 	apiKey   string    // Anthropic — optional alternative for drafting only
 	model    string
 	endpoint string

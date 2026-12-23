@@ -2,10 +2,12 @@ package kernel
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 func TestValidateArgs(t *testing.T) {
@@ -41,6 +43,18 @@ func TestValidateArgs(t *testing.T) {
 	}
 }
 
+// claudeMsg builds a Messages API response body.
+func claudeMsg(stop string, content ...map[string]any) map[string]any {
+	return map[string]any{"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-haiku-5-5",
+		"stop_reason": stop, "content": content,
+		"usage": map[string]any{"input_tokens": 7, "output_tokens": 3}}
+}
+
+func testClient(url, model, fallback string) *AIClient {
+	return newAIClient(nil, model, fallback, "low",
+		option.WithAPIKey("test-key"), option.WithBaseURL(url), option.WithMaxRetries(0))
+}
+
 // A scripted provider: first turn asks for a tool (with one bad call the
 // loop must refuse and report back), second turn answers in text. The
 // loop must run the real tool exactly once, log every step honestly and
@@ -48,43 +62,38 @@ func TestValidateArgs(t *testing.T) {
 func TestRunAgentToolLoop(t *testing.T) {
 	turn := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-goog-api-key") != "test-key" {
+		if (r.Header.Get("x-api-key") != "test-key" && r.Header.Get("Authorization") != "Bearer test-key") || r.URL.Path != "/v1/messages" {
 			http.Error(w, "no key", 401)
 			return
 		}
 		var req map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		if oc, _ := req["output_config"].(map[string]any); oc["effort"] != "low" {
+			t.Errorf("effort not sent: %v", req["output_config"])
+		}
 		turn++
 		w.Header().Set("Content-Type", "application/json")
 		switch turn {
 		case 1: // one invalid call (unknown tool) and one valid call
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"candidates": []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{
-					map[string]any{"functionCall": map[string]any{"name": "no_such_tool", "args": map[string]any{}}},
-					map[string]any{"functionCall": map[string]any{"name": "get_policy", "args": map[string]any{"query": "notice"}}},
-				}}}},
-				"usageMetadata": map[string]any{"totalTokenCount": 10},
-			})
+			_ = json.NewEncoder(w).Encode(claudeMsg("tool_use",
+				map[string]any{"type": "tool_use", "id": "tu_1", "name": "no_such_tool", "input": map[string]any{}},
+				map[string]any{"type": "tool_use", "id": "tu_2", "name": "get_policy", "input": map[string]any{"query": "notice"}},
+			))
 		default: // the model must have been shown both results; now it answers
-			contents, _ := req["contents"].([]any)
-			last, _ := contents[len(contents)-1].(map[string]any)
-			parts, _ := last["parts"].([]any)
+			msgs, _ := req["messages"].([]any)
+			last, _ := msgs[len(msgs)-1].(map[string]any)
+			parts, _ := last["content"].([]any)
 			if len(parts) != 2 {
-				t.Errorf("expected 2 functionResponse parts, got %d", len(parts))
+				t.Errorf("expected 2 tool_result blocks, got %d", len(parts))
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"candidates": []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{
-					map[string]any{"text": "Your notice period is 60 days (HR Policy s.9)."},
-				}}}},
-				"usageMetadata": map[string]any{"totalTokenCount": 12},
-			})
+			_ = json.NewEncoder(w).Encode(claudeMsg("end_turn",
+				map[string]any{"type": "text", "text": "Your notice period is 60 days (HR Policy s.9)."}))
 		}
 	}))
 	defer srv.Close()
 
 	ran := 0
-	ai := &AIClient{apiKey: "test-key", model: "test-model", endpoint: srv.URL,
-		client: &http.Client{Timeout: 5 * time.Second}}
+	ai := testClient(srv.URL, "test-model", "")
 	tools := []AITool{{
 		Name:     "get_policy",
 		Desc:     "look up policy",
@@ -108,7 +117,6 @@ func TestRunAgentToolLoop(t *testing.T) {
 	if final == "" {
 		t.Fatal("no final text")
 	}
-	// Honest log: model, refused tool, successful tool, model.
 	var kinds []string
 	for _, s := range steps {
 		kinds = append(kinds, s.Kind+":"+s.Name)
@@ -123,14 +131,11 @@ func TestRunAgentToolLoop(t *testing.T) {
 func TestRunAgentIterationCap(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"candidates": []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{
-				map[string]any{"functionCall": map[string]any{"name": "ping", "args": map[string]any{}}},
-			}}}},
-		})
+		_ = json.NewEncoder(w).Encode(claudeMsg("tool_use",
+			map[string]any{"type": "tool_use", "id": "tu_1", "name": "ping", "input": map[string]any{}}))
 	}))
 	defer srv.Close()
-	ai := &AIClient{apiKey: "k", model: "m", endpoint: srv.URL, client: &http.Client{Timeout: 5 * time.Second}}
+	ai := testClient(srv.URL, "m", "")
 	calls := 0
 	tools := []AITool{{Name: "ping", Desc: "d", Run: func(map[string]any) (map[string]any, error) {
 		calls++
@@ -149,26 +154,51 @@ func TestRunAgentIterationCap(t *testing.T) {
 func TestFallbackModel(t *testing.T) {
 	var models []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		models = append(models, r.URL.Path)
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		models = append(models, fmt.Sprint(req["model"]))
 		if len(models) == 1 {
-			http.Error(w, "overloaded", 503)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(529)
+			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"overloaded_error","message":"overloaded"}}`))
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"candidates":    []any{map[string]any{"content": map[string]any{"role": "model", "parts": []any{map[string]any{"text": "ok"}}}}},
-			"usageMetadata": map[string]any{"totalTokenCount": 5},
-		})
+		_ = json.NewEncoder(w).Encode(claudeMsg("end_turn", map[string]any{"type": "text", "text": "ok"}))
 	}))
 	defer srv.Close()
-	ai := &AIClient{apiKey: "k", model: "primary", fallback: "backup", endpoint: srv.URL,
-		client: &http.Client{Timeout: 5 * time.Second}}
+	ai := testClient(srv.URL, "primary", "backup")
 	out, err := ai.GenerateText("test", "sys", "hi")
 	if err != nil || out != "ok" {
 		t.Fatalf("out=%q err=%v", out, err)
 	}
-	if len(models) != 2 || models[0] != "/models/primary:generateContent" || models[1] != "/models/backup:generateContent" {
+	if len(models) != 2 || models[0] != "primary" || models[1] != "backup" {
 		t.Fatalf("models hit: %v", models)
+	}
+}
+
+// GenerateJSON sends a closed, lower-cased JSON Schema as structured output.
+func TestGenerateJSONSchema(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		oc, _ := req["output_config"].(map[string]any)
+		f, _ := oc["format"].(map[string]any)
+		sc, _ := f["schema"].(map[string]any)
+		if f["type"] != "json_schema" || sc["type"] != "object" || sc["additionalProperties"] != false {
+			t.Errorf("format = %v", f)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(claudeMsg("end_turn", map[string]any{"type": "text", "text": `{"recommended_resolution":"retry"}`}))
+	}))
+	defer srv.Close()
+	out, err := testClient(srv.URL, "m", "").GenerateJSON("t", "s", "u", map[string]any{
+		"type":       "OBJECT",
+		"properties": map[string]any{"recommended_resolution": map[string]any{"type": "STRING", "enum": []string{"retry"}}},
+		"required":   []string{"recommended_resolution"},
+	})
+	if err != nil || out["recommended_resolution"] != "retry" {
+		t.Fatalf("out=%v err=%v", out, err)
 	}
 }
 

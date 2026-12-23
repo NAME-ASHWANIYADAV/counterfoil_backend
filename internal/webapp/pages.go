@@ -32,6 +32,16 @@ type receiptVM struct {
 	DataJSON   string
 }
 
+// canSeeReceipt: the back-office roles see every counterfoil; a leaver or
+// a manager only one on a case they can see.
+func (s *Server) canSeeReceipt(u core.User, caseID string) bool {
+	if u.Role != "leaver" && u.Role != "manager" {
+		return true
+	}
+	c, ok := s.app.Case(caseID)
+	return ok && s.canSeeCase(u, c)
+}
+
 func (s *Server) receiptPage(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.requireUser(w, r, receiptRoles...)
 	if !ok {
@@ -47,23 +57,21 @@ func (s *Server) receiptPage(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	// A leaver sees their own case's counterfoils, nothing else.
-	if u.Role == "leaver" {
-		c, has := s.app.CaseForEmployee(u.EmpID)
-		if !has || rc.CaseID != c.ID {
-			http.Error(w, "403: this counterfoil is not on your case", http.StatusForbidden)
-			return
-		}
+	// A leaver sees their own case's counterfoils and a manager their own
+	// team's: nothing off a case they cannot see.
+	if !s.canSeeReceipt(u, rc.CaseID) {
+		http.Error(w, "403: this counterfoil is not on a case you can see", http.StatusForbidden)
+		return
 	}
 	v := receiptVM{R: rc, Recomputed: core.ReceiptHash(rc), PrevSeq: seq - 1, NextSeq: seq + 1}
 	v.Match = v.Recomputed == rc.Hash
 	// The pager never points at a counterfoil the viewer cannot open: a
 	// leaver walks only their own case's chain.
 	if prev, ok := s.app.ReceiptBySeq(seq - 1); ok {
-		v.HasPrev = u.Role != "leaver" || prev.CaseID == rc.CaseID
+		v.HasPrev = s.canSeeReceipt(u, prev.CaseID)
 	}
 	if next, ok := s.app.ReceiptBySeq(seq + 1); ok {
-		v.HasNext = u.Role != "leaver" || next.CaseID == rc.CaseID
+		v.HasNext = s.canSeeReceipt(u, next.CaseID)
 	}
 	cp, signerErr := s.app.Chain().LastCheckpoint()
 	switch {

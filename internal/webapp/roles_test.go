@@ -3,6 +3,7 @@ package webapp
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -77,5 +78,35 @@ func TestLoginShowsPersonaRows(t *testing.T) {
 		if !strings.Contains(body, "HRIS row "+id) {
 			t.Fatalf("login page lacks %s's row %s", u, id)
 		}
+	}
+}
+
+// A manager opens a counterfoil only when its case is one they can see:
+// their own team's, never another team's.
+func TestManagerReceiptScoped(t *testing.T) {
+	s, app := newTestServer(t)
+	own, err := app.StartResignation("EMP-1042", "") // Arjun's report
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := app.StartResignation("EMP-2217", "") // another team
+	if err != nil {
+		t.Fatal(err)
+	}
+	seqFor := func(caseID string) int64 {
+		for seq := int64(1); seq < 500; seq++ {
+			if rc, ok := app.ReceiptBySeq(seq); ok && rc.CaseID == caseID {
+				return seq
+			}
+		}
+		t.Fatalf("no receipt for %s", caseID)
+		return 0
+	}
+	c := signIn(t, s, "arjun")
+	if rec := get(s, c, "/receipts/"+strconv.FormatInt(seqFor(other), 10)); rec.Code != http.StatusForbidden {
+		t.Fatalf("manager GET other team's receipt = %d, want 403", rec.Code)
+	}
+	if rec := get(s, c, "/receipts/"+strconv.FormatInt(seqFor(own), 10)); rec.Code != http.StatusOK {
+		t.Fatalf("manager GET own team's receipt = %d, want 200", rec.Code)
 	}
 }

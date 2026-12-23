@@ -1,6 +1,6 @@
 {{define "case"}}{{template "head" .}}
 {{$d := .Data}}
-<div class="topbar"><h1>{{$d.C.ID}}, {{$d.Emp.Name}}</h1>
+<div class="topbar"><h1>{{$d.C.ID}}{{with $d.Emp.Name}}, {{.}}{{end}}</h1>
   <span class="crumb"><a href="/cases">← cases</a> · {{$d.C.Package}} · {{$d.Emp.ID}} · {{$d.Emp.Title}}</span></div>
 <main id="main" data-live="1">{{template "case-main" .}}</main>
 {{template "foot" .}}{{end}}

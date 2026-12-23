@@ -545,3 +545,5 @@ h1.tag{font-family:var(--brand);font-weight:600;font-size:22px;line-height:1.35;
 .moreroles summary{cursor:pointer;color:var(--blue-deep);font-weight:600;padding:8px 0;font-size:13px}
 @media (max-width:980px){.login-grid>.cfcard{order:-1}.howdo{grid-template-columns:1fr}}
 .card.stat .v.cov{font-size:15px;line-height:1.45}
+.row>*{min-width:0}
+.t td{overflow-wrap:anywhere}

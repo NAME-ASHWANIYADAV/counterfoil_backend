@@ -1,0 +1,12 @@
+.git
+data
+export
+bin
+brag-output*
+video
+rehearsal
+*.exe
+*.log
+*.xlsx
+.env
+.superpowers
